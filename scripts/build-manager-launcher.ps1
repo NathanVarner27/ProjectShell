@@ -51,9 +51,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'user32 import library failed.' }
     & $clang.Source '--target=x86_64-pc-windows-msvc' '/nologo' '/O2' '/GS-' '/Zl' '/clang:-fno-builtin' '/c' "/Fo$obj" $source
     if ($LASTEXITCODE -ne 0) { throw 'Manager C compilation failed.' }
-    & $lld.Source '/nologo' '/nodefaultlib' '/machine:x64' '/subsystem:windows' '/entry:ManagerEntry' '/manifest:embed' "/manifestuac:level='asInvoker' uiAccess='false'" "/out:$out" $obj $kernel $user
+    & $lld.Source '/nologo' '/nodefaultlib' '/machine:x64' '/subsystem:windows' '/entry:ManagerEntry' '/manifest:embed' "/manifestinput:$(Join-Path $root 'native\ManagerDPI.manifest')" "/manifestuac:level='asInvoker' uiAccess='false'" "/out:$out" $obj $kernel $user
     if ($LASTEXITCODE -ne 0) { throw 'Manager executable link failed.' }
-    & py -3 (Join-Path $root 'scripts\check-installer-pe.py') $out
+    & py -3 (Join-Path $root 'scripts\check-installer-pe.py') $out --require-dpi
     if ($LASTEXITCODE -ne 0) { throw 'Manager PE validation failed.' }
     Write-Host "BUILT: $out" -ForegroundColor Green
     Write-Host 'NOT installed, signed or packaged as MSIX.'
