@@ -20,10 +20,11 @@ jobs:
         run: |
           python3 -m unittest discover -s tests -p 'test_manager_launcher_source.py' -v
           python3 -m unittest discover -s tests -p 'test_msix_preview_ci.py' -v
+          python3 -B scripts/test-pe-manifest.py
       - name: Build source-derived unsigned Windows x64 manager
         run: |
           bash scripts/build-manager-launcher.sh
-          python3 scripts/check-installer-pe.py ProjectShell-Manager.exe
+          python3 scripts/check-installer-pe.py ProjectShell-Manager.exe --require-dpi
       - name: Upload private CI manager executable
         uses: actions/upload-artifact@v6
         with:
