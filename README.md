@@ -123,6 +123,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\Install-ProjectShell.
 
 `-ExecutionPolicy Bypass` is scoped to the launched PowerShell process. It does not change system-wide execution policy or disable UAC. Run scripts and launchables only from sources you trust.
 
+**Already use Scoop?** ProjectShell is available for Windows x64 through the [official ProjectShell Scoop bucket](https://github.com/NathanVarner27/scoop-projectshell). See the [v1.2.0 release notes](https://github.com/NathanVarner27/ProjectShell/releases/tag/v1.2.0) for the install commands.
 ### Update without losing settings
 
 Extract the newer official package, run its installer, and choose the **same installation folder** you used previously. ProjectShell updates application scripts and its shortcuts while preserving saved local data under `%LOCALAPPDATA%\ProjectShell` (including `profiles.json`, `settings.json`, and `workspaces.json`). If prompted, review changes to existing project shortcuts before accepting them. The DevTools workspace root is a separate setting and does not have to match the application installation folder.
