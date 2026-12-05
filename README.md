@@ -63,7 +63,7 @@ Recognized requests: optional **7-Zip** (WinGet exact ID), **Windows Sandbox** (
 
 ProjectShell includes a guided **application name transition** workflow for independent software that is changing names. It previews the exact ProjectShell-managed profile, group, workspace and desktop shortcut labels, including one optional explicitly mapped legacy abbreviation, then requires explicit confirmation before changing local metadata. It creates a recoverable backup and offers verification and rollback. A separate bounded, read-only inventory can find old/new names within selected source files, but cannot verify binary or public distribution changes. **It does not rename application binaries, source trees, folders, GitHub repositories, published releases or user startup commands.**
 
-Open **16 — Application name transition / migration** in the ProjectShell Manager, **10** in a project session, or **9** in the workspace tools menu. The developer must independently verify a complete product-wide rename, including EXE/ZIP/MSIX identity, install/upgrade compatibility, documented aliases and existing user settings.
+Open **16 — Application name transition/migration** in the ProjectShell Manager, **10** in a project session, or **9** in the workspace tools menu. The developer must independently verify a complete product-wide rename, including EXE/ZIP/MSIX identity, install/upgrade compatibility, documented aliases and existing user settings.
 
 **First pilot:** GitHub Package Builder. Its future public name has not yet been selected, so automated tests use a synthetic name, not a new published product identity. Follow the [migration guide and acceptance checklist](docs/PROJECTSHELL_APPLICATION_NAME_MIGRATION.md) before performing a real rename.
 
@@ -122,6 +122,19 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\Install-ProjectShell.
 ```
 
 `-ExecutionPolicy Bypass` is scoped to the launched PowerShell process. It does not change system-wide execution policy or disable UAC. Run scripts and launchables only from sources you trust.
+
+# ProjectShell Scoop Bucket
+
+Install [ProjectShell](https://github.com/NathanVarner27/ProjectShell), an accessibility-first PowerShell project and session manager for Windows x64.
+
+If you already have Scoop, run:
+
+```powershell
+scoop bucket add projectshell https://github.com/NathanVarner27/scoop-projectshell
+scoop install projectshell/projectshell
+```
+
+Launch ProjectShell with `projectshell` in PowerShell. For the standalone installer, portable ZIP, or checksums, see [ProjectShell Releases](https://github.com/NathanVarner27/ProjectShell/releases/latest).
 
 **Already use Scoop?** ProjectShell is available for Windows x64 through the [official ProjectShell Scoop bucket](https://github.com/NathanVarner27/scoop-projectshell). See the [v1.2.0 release notes](https://github.com/NathanVarner27/ProjectShell/releases/tag/v1.2.0) for the install commands.
 ### Update without losing settings
