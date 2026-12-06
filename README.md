@@ -78,6 +78,10 @@ Standard shortcuts use Windows PowerShell 5.1 intentionally. On some computers, 
 
 ## Install or update ProjectShell
 
+### Microsoft Store
+
+Get [ProjectShell from the Microsoft Store](https://apps.microsoft.com/detail/9N6ZWW792GSS?hl=en-US&gl=US) (US listing). For the standalone Windows packages or source, use GitHub Releases below.
+
 ### Download the correct files
 
 Download an official complete Windows package from [GitHub Releases](https://github.com/NathanVarner27/ProjectShell/releases), or clone/download the source repository. Extract a ZIP to a folder you trust before running anything; review scripts if you are unsure about a download.
