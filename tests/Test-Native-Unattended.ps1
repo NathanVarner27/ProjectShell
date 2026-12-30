@@ -1,6 +1,7 @@
 # Execute native installers only on disposable GitHub-hosted Windows CI.
 param([Parameter(Mandatory=$true)][string]$ZipPath,[Parameter(Mandatory=$true)][string]$SetupPath)
 $ErrorActionPreference = 'Stop'
+if ([Environment]::GetEnvironmentVariable('PROJECTSHELL_DATA_ROOT','User') -or $env:PROJECTSHELL_DATA_ROOT) { throw 'Configured ProjectShell data root detected; disposable install test refused.' }
 if ($env:OS -ne 'Windows_NT' -or $env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or -not $env:RUNNER_TEMP) { throw 'Disposable GitHub-hosted Windows runner required.' }
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ProjectShell'
 if (Test-Path -LiteralPath $key) { throw 'Pre-existing ProjectShell registration; no test executed.' }
@@ -44,7 +45,7 @@ try {
         Invoke-Bounded $launcher '--silent-with-progress'
         $r = Get-ItemProperty -LiteralPath $key
         if ($r.InstallLocation -ne $installed -or $r.DisplayVersion -ne '1.2.0' -or -not $r.QuietUninstallString) { throw 'Registration mismatch.' }
-        foreach ($name in @('ProjectShell.ps1','Install-ProjectShell.ps1','Install-ProjectShell.exe','ProjectShell.Workspaces.ps1','ProjectShell.Catalogue.ps1','ProjectShell.Migration.ps1','Diagnose-Launch.ps1')) {
+        foreach ($name in @('ProjectShell.ps1','Install-ProjectShell.ps1','Install-ProjectShell.exe','ProjectShell.Workspaces.ps1','ProjectShell.Catalogue.ps1','ProjectShell.Migration.ps1', 'ProjectShell.AI.ps1', 'ProjectShell.OpenCode.ps1', 'ProjectShell.Projects.ps1', 'ProjectShell.Development.ps1', 'LOCAL-AI-CODING.md','Diagnose-Launch.ps1')) {
             if ((Get-FileHash -LiteralPath (Join-Path $installed $name)).Hash -ne (Get-FileHash -LiteralPath (Join-Path $package $name)).Hash) { throw ('Installed file mismatch: '+$name) }
         }
         $sentinel = Join-Path $installed 'unrelated-user-file.txt'

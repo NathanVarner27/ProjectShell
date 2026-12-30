@@ -157,7 +157,7 @@ function Assert-CopiedFolder([string]$Original, [string]$Copy) {
         $dest = Join-Path $Copy $relative
         if (-not (Test-Path -LiteralPath $dest -PathType Leaf)) { throw ('Missing copied file: ' + $relative) }
         if ($file.Length -ne (Get-Item -LiteralPath $dest).Length) { throw ('Size mismatch: ' + $relative) }
-        if ((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash) {
+        if ((& { param([string]$LiteralPath) $ErrorActionPreference = 'Stop'; $resolved = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LiteralPath); $stream = [System.IO.File]::OpenRead($resolved); try { $algorithm = [System.Security.Cryptography.SHA256]::Create(); try { [System.BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-', '') } finally { $algorithm.Dispose() } } finally { $stream.Dispose() } } $file.FullName) -ne (& { param([string]$LiteralPath) $ErrorActionPreference = 'Stop'; $resolved = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LiteralPath); $stream = [System.IO.File]::OpenRead($resolved); try { $algorithm = [System.Security.Cryptography.SHA256]::Create(); try { [System.BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-', '') } finally { $algorithm.Dispose() } } finally { $stream.Dispose() } } $dest)) {
             throw ('Hash mismatch: ' + $relative)
         }
     }
@@ -342,7 +342,7 @@ function New-DevWorkspace {
             New-Item -ItemType Directory -Path $savedSource -Force | Out-Null
             $copiedArchive = Join-Path $savedSource ([IO.Path]::GetFileName($source))
             Copy-Item -LiteralPath $source -Destination $copiedArchive -ErrorAction Stop
-            if ($move -and (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $copiedArchive -Algorithm SHA256).Hash) {
+            if ($move -and (& { param([string]$LiteralPath) $ErrorActionPreference = 'Stop'; $resolved = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LiteralPath); $stream = [System.IO.File]::OpenRead($resolved); try { $algorithm = [System.Security.Cryptography.SHA256]::Create(); try { [System.BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-', '') } finally { $algorithm.Dispose() } } finally { $stream.Dispose() } } $source) -ne (& { param([string]$LiteralPath) $ErrorActionPreference = 'Stop'; $resolved = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LiteralPath); $stream = [System.IO.File]::OpenRead($resolved); try { $algorithm = [System.Security.Cryptography.SHA256]::Create(); try { [System.BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-', '') } finally { $algorithm.Dispose() } } finally { $stream.Dispose() } } $copiedArchive)) {
                 throw 'Archive checksum mismatch; original retained.'
             }
         }
@@ -441,6 +441,7 @@ function Show-WorkspaceToolsMenu {
         Write-Host '  7. Make ProjectShell desktop shortcut'
         Write-Host '  8. Check archive dependencies / Catalogue preview'
         Write-Host '  9. Application name transition / migration'
+        if ($script:AIAvailable) { Write-Host ' 10. AI Development Engines' }
         Write-Host '  0. Back'
         $choice = (Read-Host 'Number').Trim()
         try {
@@ -473,6 +474,7 @@ function Show-WorkspaceToolsMenu {
                 }
                 '8' { Show-ProjectShellCatalogueMenu }
                 '9' { Show-ProjectNameTransitionMenu }
+                '10' { if ($script:AIAvailable) { $selected=Select-Workspace; if ($selected) { Show-ProjectShellAIEngineMenu $selected -Workspace } } else { Write-Host 'AI integration modules are unavailable.' } }
                 '0' { return }
                 default { Write-Host 'Choose a listed number.' -ForegroundColor Yellow }
             }

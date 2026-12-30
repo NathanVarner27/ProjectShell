@@ -269,3 +269,8 @@ are being prepared using Distribution Builder Pilot (DBP).
 
 Final distribution acceptance remains in progress.
 The unsigned MSIX is a development preview.
+
+
+## Local AI development (review candidate)
+
+See [Local AI coding and project handoff](LOCAL-AI-CODING.md) for the reviewed workflow, setup requirements and limitations.

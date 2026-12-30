@@ -25,7 +25,7 @@ EXPECTED = {ZIP_NAME, EXE_NAME}
 REQUIRED_ZIP_FILES = {
     "Install-ProjectShell.ps1", "Install-ProjectShell.exe", "ProjectShell.ps1",
     "ProjectShell.Workspaces.ps1", "ProjectShell.Catalogue.ps1",
-    "ProjectShell.Migration.ps1", "Diagnose-Launch.ps1",
+    "ProjectShell.Migration.ps1", "ProjectShell.AI.ps1", "ProjectShell.OpenCode.ps1", "ProjectShell.Projects.ps1", "ProjectShell.Development.ps1", "LOCAL-AI-CODING.md", "Diagnose-Launch.ps1",
 }
 
 

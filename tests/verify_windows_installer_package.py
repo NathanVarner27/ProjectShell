@@ -21,7 +21,7 @@ REQUIRED = {
     "ProjectShell.ps1",
     "ProjectShell.Workspaces.ps1",
     "ProjectShell.Catalogue.ps1",
-    "ProjectShell.Migration.ps1",
+    "ProjectShell.Migration.ps1", "ProjectShell.AI.ps1", "ProjectShell.OpenCode.ps1", "ProjectShell.Projects.ps1", "ProjectShell.Development.ps1", "LOCAL-AI-CODING.md",
     "Diagnose-Launch.ps1",
     "README.md",
     "SECURITY.md",
