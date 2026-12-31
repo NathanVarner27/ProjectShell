@@ -1098,7 +1098,7 @@ function New-PSOpenCodeOllamaChildEnvironment([string]$Run,[string]$Models,[stri
     $envs['APPDATA']=[IO.Path]::Combine($Run,'AppData');$envs['LOCALAPPDATA']=[IO.Path]::Combine($Run,'LocalAppData')
     $envs['TEMP']=[IO.Path]::Combine($Run,'Temp');$envs['TMP']=$envs['TEMP']
     $envs['OLLAMA_MODELS']=$Models;$envs['OLLAMA_HOST']='127.0.0.1:11434';$envs['OLLAMA_NO_CLOUD']='1'
-    $envs['OLLAMA_NUM_PARALLEL']='1';$envs['OLLAMA_MAX_LOADED_MODELS']='1';$envs['OLLAMA_KEEP_ALIVE']='5m'
+    $envs['OLLAMA_NUM_PARALLEL']='1';$envs['OLLAMA_MAX_LOADED_MODELS']='1';$envs['OLLAMA_KEEP_ALIVE']='5m';$envs['OLLAMA_NOPRUNE']='1'
     $envs['PS_A20B_EXE']=$Executable;$envs['PS_A20B_RUN']=$Run
     return $envs
 }
@@ -1811,9 +1811,117 @@ function Test-PSOpenCodeInteractiveCompatibility($Plan) {
     }
     return $true
 }
+# A48: route-aware launch preparation. Existing runtime gates remain authoritative.
+function Show-PSAI48DependencyInventory($Discovery,[switch]$RequireOpenCode,[switch]$RequireLocal,[switch]$RequireNode){
+    Write-Host 'AI LAUNCH | Dependency preflight' -ForegroundColor Cyan
+    $rows=@(foreach($route in @(Get-PSAcquisitionRoutes)){
+        $ob=Get-PSAcquisitionObservation $route $Discovery
+        $role=if(($route.Id -ceq 'opencode' -and $RequireOpenCode) -or ($route.Id -ceq 'ollama' -and $RequireLocal) -or ($route.Id -ceq 'node' -and $RequireNode)){'Required for this route'}elseif($route.Id -ceq 'node'){'TUI setup / project-specific'}else{'Optional or project-specific'}
+        [pscustomobject]@{Dependency=$route.Name;Role=$role;State=$ob.State;Path=$ob.Path}
+    })
+    foreach($extra in @(@{Name='npm';Names=@('npm.cmd');Candidates=@((Join-Path $Discovery.DevToolsRoot 'NodeJS\npm.cmd'))},@{Name='PowerShell 7';Names=@('pwsh.exe');Candidates=@()})){
+        $path=Find-ProjectShellAIApplication $extra.Candidates $extra.Names
+        $ob=Get-PSOpenCodeDependencyObservation $extra.Name 'TUI setup / project-specific' $path $false
+        $rows+=[pscustomobject]@{Dependency=$extra.Name;Role=$(if($extra.Name -eq 'npm' -and $RequireNode){'Required for this route'}else{$ob.Role});State=$ob.State;Path=$path}
+    }
+    $rows|Format-Table -AutoSize|Out-Host
+    Write-Host 'Detected files are not a version or compatibility verdict. Exact OpenCode version, TUI package versions and model identity are verified separately.'
+    if($RequireLocal){Write-Host ('Selected dedicated model directory: '+$Discovery.Models+' | exists: '+$Discovery.ModelsDirectoryExists)}
+}
+function Get-PSAI48PrerequisiteIssues($Discovery,[switch]$RequireOpenCode,[switch]$RequireLocal,[switch]$RequireNode){
+    if($RequireOpenCode){
+        try{$null=Resolve-PSAI29LocalPath $Discovery.OpenCode 'OpenCode'}catch{Write-Output ('OpenCode: '+$_.Exception.Message)}
+    }
+    if($RequireNode){
+        try{
+            $node=Find-ProjectShellAIApplication @((Join-Path $Discovery.DevToolsRoot 'NodeJS\node.exe')) @('node.exe')
+            $npm=Find-ProjectShellAIApplication @((Join-Path $Discovery.DevToolsRoot 'NodeJS\npm.cmd')) @('npm.cmd')
+            if(-not $node -or -not $npm){throw 'Node.js and npm are required for native controls.'}
+            foreach($file in @($node,$npm)){
+                Assert-ProjectShellAIPathChain $file
+                if(-not(Test-Path -LiteralPath $file -PathType Leaf)){throw 'Node/npm file missing.'}
+            }
+            $cli=Join-Path (Split-Path -Parent $npm) 'node_modules\npm\bin\npm-cli.js'
+            Assert-ProjectShellAIPathChain $cli
+            if(-not(Test-Path -LiteralPath $cli -PathType Leaf)){throw 'npm CLI entry script missing.'}
+        }catch{Write-Output ('Node.js/npm: '+$_.Exception.Message)}
+    }
+    if($RequireLocal){
+        try{$null=Resolve-PSAI29LocalPath $Discovery.Ollama 'Ollama'}catch{Write-Output ('Ollama: '+$_.Exception.Message)}
+        try{
+            Assert-PSOpenCodeManagedStoragePath $Discovery.Models
+            if(Test-Path -LiteralPath $Discovery.Models){$null=Resolve-PSAI29LocalPath $Discovery.Models 'Models'}
+        }catch{Write-Output ('Model store: '+$_.Exception.Message)}
+    }
+}
+function Get-PSAI48HandlerState($Discovery){
+    try{
+        # Query all listeners; a missing port is normal, not a CIM error.
+        $listeners=@(Get-NetTCPConnection -State Listen -ErrorAction Stop|Where-Object LocalPort -eq 11434)
+        if($listeners.Count){
+            Assert-PSOpenCodeInteractiveListener $Discovery
+            $state=Get-ProjectShellLocalOllamaState
+            if(-not $state.Reachable){throw ('Existing listener API not ready: '+$state.Error)}
+            return [pscustomobject]@{State='READY';Installed=@($state.Installed);Running=@($state.Running);Reason='Verified local listener and API.'}
+        }
+        $engines=@(Get-CimInstance Win32_Process -ErrorAction Stop|Where-Object {$_.Name -match '^(ollama.*|llama-server|opencode.*)\.exe$'})
+        if($engines.Count){throw 'Engine process exists without its expected listener. Review or close it normally; no duplicate start.'}
+        return [pscustomobject]@{State='STOPPED';Installed=@();Running=@();Reason='No listener or competing engine detected.'}
+    }catch{
+        return [pscustomobject]@{State='BLOCKED';Installed=@();Running=@();Reason=$_.Exception.Message}
+    }
+}
+function Confirm-PSAI48LaunchPrerequisites($Project,[switch]$RequireOpenCode,[switch]$RequireLocal,[switch]$RequireNode,[string]$Model=''){
+    $d=Get-ProjectShellOpenCodeDiscovery
+    Show-PSAI48DependencyInventory $d -RequireOpenCode:$RequireOpenCode -RequireLocal:$RequireLocal -RequireNode:$RequireNode
+    for($attempt=0;$attempt -lt 3;$attempt++){
+        $issues=@(Get-PSAI48PrerequisiteIssues $d -RequireOpenCode:$RequireOpenCode -RequireLocal:$RequireLocal -RequireNode:$RequireNode)
+        if(-not $issues.Count){break}
+        foreach($issue in $issues){Write-Warning $issue}
+        Write-Host '1. Link existing dependencies  2. Guided acquisition / official publisher routes  0. Return'
+        switch((Read-Host 'Resolve required dependencies').Trim()){
+            '1'{Show-PSAI29LinkExisting|Out-Host}
+            '2'{Show-PSAcquisitionMenu $Project|Out-Host}
+            default{return}
+        }
+        $d=Get-ProjectShellOpenCodeDiscovery
+    }
+    if(@(Get-PSAI48PrerequisiteIssues $d -RequireOpenCode:$RequireOpenCode -RequireLocal:$RequireLocal -RequireNode:$RequireNode).Count){Write-Warning 'Required dependencies remain unverified; launch cancelled.';return}
+    if(-not $RequireLocal){return $d}
+    $state=Get-PSAI48HandlerState $d
+    if($state.State -ceq 'STOPPED'){
+        Write-Host 'Ollama is not running. Start the reviewed local handler? The next confirmation starts one process only; Enter cancels.'
+        Show-PSAI29ConnectHandler $d|Out-Host
+        $state=Get-PSAI48HandlerState $d
+    }
+    if($state.State -cne 'READY'){Write-Warning ('Local handler is not ready: '+$state.Reason);return}
+    if(@($state.Running|Where-Object {$_}).Count){Write-Warning 'A model is already loaded. Finish other sessions and wait for unload; no process stopped.';return}
+    try{$null=Resolve-PSAI29LocalPath $d.Models 'Models'}catch{Write-Warning ('Model directory requires setup/link: '+$_.Exception.Message);return}
+    if(($Model -and $state.Installed -cnotcontains $Model) -or (-not @($state.Installed|Where-Object {$_}).Count)){
+        Write-Warning ('Required installed model unavailable: '+$(if($Model){$Model}else{'No local models detected'}))
+        if((Read-Host 'Review additive-only model download now? [y/N]').Trim() -notmatch '^(y|yes)$'){return}
+        Show-PSAI29AdditiveModelPull|Out-Host
+        $state=Get-PSAI48HandlerState $d
+        if($state.State -cne 'READY' -or @($state.Running|Where-Object {$_}).Count -or ($Model -and $state.Installed -cnotcontains $Model) -or -not @($state.Installed|Where-Object {$_}).Count){Write-Warning 'Required model or idle handler still unavailable; launch cancelled.';return}
+    }
+    # This is a preliminary check only; the selected route retains exact model,
+    # digest, RAM/storage, configuration and separate inference approval gates.
+    Write-Host 'PASS: existing local handler and installed model availability verified.'
+    return $d
+}
+function Get-PSAI48VerifiedTuiChoices([string]$Base){
+    if(-not(Test-Path -LiteralPath $Base -PathType Container)){return}
+    foreach($item in @(Get-ChildItem -LiteralPath $Base -Directory -Filter 'ProjectShell-TUI-1.19.6-*' -ErrorAction Stop|Sort-Object FullName)){
+        try{$null=Assert-PSNativeTuiDependencies $item.FullName;Write-Output $item}catch{Write-Warning ('Unverified TUI environment: '+$item.Name+' | '+$_.Exception.Message)}
+    }
+}
+
 function Show-PSOpenCodeInteractiveLaunch($Project) {
     try {
-        $d=Get-ProjectShellOpenCodeDiscovery
+        $profileForSetup=Read-ProjectShellAIProfile $Project
+        if(-not $profileForSetup){throw 'Save project AI settings before preparing an OpenCode launch.'}
+        $d=Confirm-PSAI48LaunchPrerequisites $Project -RequireOpenCode -RequireLocal -Model $profileForSetup.Model
+        if(-not $d){return}
         $plan=New-ProjectShellOpenCodeLaunchPlan $Project $d 'New'
         $profile=Read-ProjectShellAIProfile $Project
         if($profile.ContextTokens -ne 2048 -or $profile.OutputTokens -gt 512){throw 'Pilot requires 2048 context and at most 512 output tokens.'}
@@ -2322,7 +2430,8 @@ function Assert-PSOpenCodeInterfaceResources([string]$Exe,[string]$Project,[stri
 }
 function Show-PSOpenCodeInterfaceReview($Project){
     try{
-        $d=Get-ProjectShellOpenCodeDiscovery
+        $d=Confirm-PSAI48LaunchPrerequisites $Project -RequireOpenCode
+        if(-not $d){return}
         $exe=$d.OpenCode
         if(-not $exe -or [IO.Path]::GetExtension($exe) -ine '.exe' -or -not(Test-Path -LiteralPath $exe -PathType Leaf)){throw 'Reviewed direct OpenCode executable not detected. Link the native .exe first.'}
         $exe=(Resolve-Path -LiteralPath $exe).ProviderPath
@@ -2455,7 +2564,8 @@ function Show-PSOpenCodeSyntheticInference($Project,[switch]$FixtureRead,[switch
     try{
         if($CodingReview -and (-not $FixtureRead -or -not $Automatic -or $Reference)){throw 'Coding review requires one synthetic automatic attachment.'}
         $chosenModel=Get-PSAI31SyntheticModel -CodingReview:$CodingReview
-        $d=Get-ProjectShellOpenCodeDiscovery
+        $d=Confirm-PSAI48LaunchPrerequisites $Project -RequireOpenCode -RequireLocal -Model $chosenModel
+        if(-not $d){return}
         $exe=$d.OpenCode
         if(-not $exe -or [IO.Path]::GetExtension($exe) -ine '.exe' -or -not(Test-Path -LiteralPath $exe -PathType Leaf)){throw 'Reviewed direct OpenCode executable not detected. Link the native .exe first.'}
         $exe=(Resolve-Path -LiteralPath $exe).ProviderPath
@@ -2974,16 +3084,27 @@ function Show-PSOpenCodeNativeControlsReview($Project,$Entry,[switch]$StatusRevi
             if((Get-PSAI33ContextText $HandoffPlan.Rows) -cne $HandoffPlan.Text){throw 'Handoff context changed.'}
         }
         $chosenModel=Get-PSAI31SyntheticModel -CodingReview:$CodingReview
-        $dependencyBase=Get-PS42TuiDependencyBase ([string](Get-ProjectShellOpenCodeDiscovery).DevToolsRoot)
+        $d=Confirm-PSAI48LaunchPrerequisites $Project -RequireOpenCode -RequireNode
+        if(-not $d){return}
+        $dependencyBase=Get-PS42TuiDependencyBase ([string]$d.DevToolsRoot)
         Assert-PSOpenCodeManagedStoragePath $dependencyBase
-        $choices=@(Get-ChildItem -LiteralPath $dependencyBase -Directory -Filter 'ProjectShell-TUI-1.19.6-*' -ErrorAction Stop|Where-Object {Test-Path -LiteralPath (Join-Path $_.FullName 'ProjectShell-Tui-Dependencies-Receipt.json') -PathType Leaf}|Sort-Object FullName)
-        if(-not $choices.Count){throw 'No verified TUI dependency receipt; complete A28B first.'}
+        $choices=@(Get-PSAI48VerifiedTuiChoices $dependencyBase)
+        if(-not $choices.Count){
+            Write-Warning 'No compatible TUI dependency environment. Native controls need OpenCode 1.19.6, @opencode-ai/plugin 1.19.6, @opentui/core/solid/keymap 0.4.5 and solid-js 1.9.12.'
+            Write-Host 'Use the reviewed portable/Prepare-ProjectShell-Tui-Dependencies.ps1 setup script from the ProjectShell source or portable package, in PowerShell 7 with Node.js/npm. See LOCAL-AI-CODING.md. No automatic download or dependency replacement.'
+            if((Read-Host 'Review other missing dependency acquisition routes? [y/N]').Trim() -match '^(y|yes)$'){Show-PSAcquisitionMenu $Project}
+            return
+        }
         for($i=0;$i -lt $choices.Count;$i++){Write-Host (' {0}. {1}' -f ($i+1),$choices[$i].FullName)}
         $n=0
         if(-not [int]::TryParse((Read-Host 'Choose verified TUI dependency environment (0 cancels)'),[ref]$n) -or $n -lt 1 -or $n -gt $choices.Count){return}
         $dependencies=$choices[$n-1].FullName
         $depReceipt=Assert-PSNativeTuiDependencies $dependencies
-        $d=Get-ProjectShellOpenCodeDiscovery
+        if($StatusReview){
+            $d=Confirm-PSAI48LaunchPrerequisites $Project -RequireOpenCode -RequireLocal -RequireNode -Model $chosenModel
+            if(-not $d){return}
+            $null=Assert-PSNativeTuiDependencies $dependencies
+        }
         $exe=$d.OpenCode
         if(-not $exe -or [IO.Path]::GetExtension($exe) -ine '.exe' -or -not(Test-Path -LiteralPath $exe -PathType Leaf)){throw 'Reviewed direct OpenCode executable not detected. Link the native .exe first.'}
         $exe=(Resolve-Path -LiteralPath $exe).ProviderPath
@@ -3455,6 +3576,7 @@ function Assert-PSAI29BenchmarkGate($Observation,$Row){
     if(@(Get-PSOpenCodeActiveProcesses).Count){throw 'Close other OpenCode sessions normally before benchmarking.'}
 }
 function Show-PSAI29RunBenchmark($Project,[switch]$Reasoning){
+    if(-not (Confirm-PSAI48LaunchPrerequisites $Project -RequireLocal)){return}
     $o=Get-PSAI29Observation
     $plan=ConvertTo-PSAI29Plan $o.Hardware $o.Storage $o.Connected $o.Inventory
     $rows=@($plan.Rows|Where-Object {$_.Decision -ceq 'BENCHMARK_CANDIDATE' -and (-not $Reasoning -or $_.Model -cin @('qwen3:1.7b','qwen3:4b'))})
@@ -4138,6 +4260,7 @@ function Get-PSAI30PatchOutcome($Reply,[switch]$Reasoning){
     return [pscustomobject]@{Patch=$patch;Tests=$tests;State=$state;ThinkingPresent=$thinking}
 }
 function Show-PSAI30DirectBatch($Project){
+    if(-not (Confirm-PSAI48LaunchPrerequisites $Project -RequireLocal)){return}
     $o=Get-PSAI29Observation
     $plan=ConvertTo-PSAI29Plan $o.Hardware $o.Storage $o.Connected $o.Inventory
     $rows=@(Get-PSAI30DirectCandidates $plan)
@@ -4154,6 +4277,7 @@ function Show-PSAI30DirectBatch($Project){
     Write-Host 'PASS: Requested comparison completed. Inspect individual scores and final-response diagnostics above.'
 }
 function Show-PSAI30DisposableCodingBenchmark($Project,[switch]$Reasoning,$BatchRow,$BatchDiscovery){
+    if(-not $BatchRow -and -not (Confirm-PSAI48LaunchPrerequisites $Project -RequireLocal)){return}
     $o=Get-PSAI29Observation
     $plan=ConvertTo-PSAI29Plan $o.Hardware $o.Storage $o.Connected $o.Inventory
     if($BatchRow){
@@ -5071,6 +5195,7 @@ function Show-PSAI40DirectReview($Project,$Rows,[string]$Context,[string]$Questi
     Write-Host '1. Short answer (64 tokens)  2. Explanation (256)  3. Small proposal (512)  4. Longer proposal (1024)'
     $max=switch((Read-Host 'Select output limit (0 cancels)').Trim()){'1'{64}'2'{256}'3'{512}'4'{1024}default{0}}
     if(-not $max){return}
+    if(-not (Confirm-PSAI48LaunchPrerequisites $Project -RequireLocal -Model 'qwen2.5-coder:7b')){return}
     $body=New-PSAI40DirectBody $Context $Question $max
     $o=Get-PSAI29Observation
     Assert-PSAI31CodeAssistGate $Project $o.Discovery
