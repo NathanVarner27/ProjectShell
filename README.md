@@ -1,5 +1,9 @@
 # ProjectShell
 
+[![PowerShell validation](https://github.com/NathanVarner27/ProjectShell/actions/workflows/powershell-validation.yml/badge.svg?branch=main)](https://github.com/NathanVarner27/ProjectShell/actions/workflows/powershell-validation.yml) [![Windows installer build](https://github.com/NathanVarner27/ProjectShell/actions/workflows/installer-build.yml/badge.svg?branch=main)](https://github.com/NathanVarner27/ProjectShell/actions/workflows/installer-build.yml)
+
+[**Download ProjectShell v1.3.0**](https://github.com/NathanVarner27/ProjectShell/releases/tag/v1.3.0) · [Local AI coding guide](LOCAL-AI-CODING.md) · [Privacy policy](PRIVACY.md)
+
 **A free, open-source, accessibility-first PowerShell project and workspace manager for Windows.**
 
 ProjectShell is a free, open-source, accessibility-first PowerShell project and workspace manager for Windows. It helps users organize development tools, configure project workspaces, create desktop shortcuts, and launch saved applications through a guided, numbered command-line interface.
@@ -86,7 +90,9 @@ Get [ProjectShell from the Microsoft Store](https://apps.microsoft.com/detail/9N
 
 Download an official complete Windows package from [GitHub Releases](https://github.com/NathanVarner27/ProjectShell/releases), or clone/download the source repository. Extract a ZIP to a folder you trust before running anything; review scripts if you are unsure about a download.
 
-The **repository-built** `Install-ProjectShell.exe` is a launcher, **not a self-contained installer**. It must be kept in the same extracted folder as `Install-ProjectShell.ps1`, `ProjectShell.ps1`, `ProjectShell.Workspaces.ps1`, `ProjectShell.Catalogue.ps1`, and `Diagnose-Launch.ps1`. The repository source ZIP does not include the compiled EXE. Only use a single-file standalone installer if it is explicitly published and verified as such in an official release.
+The v1.3.0 release includes the self-contained **ProjectShell-v1.3.0-Windows-x64-Setup.exe**, the complete **ProjectShell-v1.3.0-Windows-x64.zip**, and **SHA256SUMS.txt**. The companion `Install-ProjectShell.exe` inside the complete ZIP is a launcher, not the standalone Setup EXE. Keep all of the accompanying PowerShell modules and documentation together. The repository source ZIP does not include the compiled EXE.
+
+Check the published SHA-256 checksums and, if you use GitHub CLI, verify the immutable release with `gh release verify v1.3.0 --repo NathanVarner27/ProjectShell`. The Windows binaries have GitHub build attestations but are **Authenticode unsigned**; this is not a verified Windows publisher signature.
 
 Requirements: Windows 10/11, Windows PowerShell 5.1, a writable installation folder, and an interactive Windows desktop. The installer works as a standard user when installing into a user-writable folder.
 
@@ -127,7 +133,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\Install-ProjectShell.
 
 `-ExecutionPolicy Bypass` is scoped to the launched PowerShell process. It does not change system-wide execution policy or disable UAC. Run scripts and launchables only from sources you trust.
 
-# ProjectShell Scoop Bucket
+### ProjectShell Scoop Bucket
 
 Install [ProjectShell](https://github.com/NathanVarner27/ProjectShell), an accessibility-first PowerShell project and session manager for Windows x64.
 
@@ -140,10 +146,10 @@ scoop install projectshell/projectshell
 
 Launch ProjectShell with `projectshell` in PowerShell. For the standalone installer, portable ZIP, or checksums, see [ProjectShell Releases](https://github.com/NathanVarner27/ProjectShell/releases/latest).
 
-**Already use Scoop?** ProjectShell is available for Windows x64 through the [official ProjectShell Scoop bucket](https://github.com/NathanVarner27/scoop-projectshell). See the [v1.2.0 release notes](https://github.com/NathanVarner27/ProjectShell/releases/tag/v1.2.0) for the install commands.
+**Already use Scoop?** ProjectShell is available for Windows x64 through the [official ProjectShell Scoop bucket](https://github.com/NathanVarner27/scoop-projectshell). The custom bucket is updated separately from GitHub Releases; check its manifest for the currently offered version.
 ### Update without losing settings
 
-Extract the newer official package, run its installer, and choose the **same installation folder** you used previously. ProjectShell updates application scripts and its shortcuts while preserving saved local data under `%LOCALAPPDATA%\ProjectShell` (including `profiles.json`, `settings.json`, and `workspaces.json`). If prompted, review changes to existing project shortcuts before accepting them. The DevTools workspace root is a separate setting and does not have to match the application installation folder.
+Extract the newer official package, run its installer, and choose the **same installation folder** you used previously. ProjectShell updates application scripts and its shortcuts while preserving the saved project profiles and workspaces under `%LOCALAPPDATA%\ProjectShell` or your explicitly configured local data root. The installer also refreshes its normal launcher preferences. If prompted, review changes to existing project shortcuts before accepting them. The DevTools workspace root is a separate setting and does not have to match the application installation folder.
 
 
 ### Unattended native installation (per-user)
@@ -249,22 +255,24 @@ Developed and maintained by **NathanVarner27** for future integration into the l
 ProjectShell is provided under the [Apache License, Version 2.0](LICENSE). See the repository's license file for the terms.
 
 
-## ProjectShell v1.3.0 — local AI development
+## Version history
 
-This source update adds a guided local coding workflow for Windows. ProjectShell can discover and connect existing OpenCode and Ollama installations, compare models against local hardware, check required dependencies, and ask before starting a stopped local handler. The ordinary project manager does not require AI.
+### v1.3.0 — local AI development
+
+The v1.3.0 release adds a guided local coding workflow for Windows. ProjectShell can discover and connect existing OpenCode and Ollama installations, compare models against local hardware, check required dependencies, and ask before starting a stopped local handler. The ordinary project manager does not require AI.
 
 Use Development Workspace Builder to assemble and verify a canonical project source. The session menu includes reviewed coding handoffs, optional linked software, AI proposal staging and test-driven promotion, local memory sharing, and optional NDLog activity tracking.
 
 Local models are not verified for autonomous coding. Review proposals and test a private copy before promoting changes. An independent portable setup is available in the source distribution; see [portable onboarding](https://github.com/NathanVarner27/ProjectShell/tree/main/portable) and [local AI coding](LOCAL-AI-CODING.md).
 
-See [the v1.3.0 acceptance checklist](https://github.com/NathanVarner27/ProjectShell/blob/main/docs/PROJECTSHELL_RELEASE_V1_3_0.md) for release status. Source and CI preview acceptance do not by themselves publish a release, certify an MSIX, or update any package manager.
+[Download v1.3.0](https://github.com/NathanVarner27/ProjectShell/releases/tag/v1.3.0). The release artifacts were independently verified against the exact merged source commit and build attestations. Windows CI passed an exact v1.2.0 → v1.3.0 upgrade, installed file verification, manager launch, and managed uninstall while preserving synthetic user data. See the [test run](https://github.com/NathanVarner27/ProjectShell/actions/runs/52943340260). Package-manager and Microsoft Store availability are separate; the unsigned MSIX structural preview is not a certified Store release.
 
-## ProjectShell v1.2.0
+### v1.2.0 — Catalogue, migration and session handoff
 
 ProjectShell continues to streamline accessible PowerShell
 workflows through guided, lightweight project management.
 
-### Version 1.2.0 highlights
+#### Version 1.2.0 highlights
 
 - Improved workspace and session management.
 - Configurable primary application launchables.
@@ -272,13 +280,7 @@ workflows through guided, lightweight project management.
 - Application name transition and migration assistance.
 - Dependency discovery through Nathan's Catalogue.
 
-### Distribution development
-
-Windows ZIP, standalone EXE, and MSIX preview distributions
-are being prepared using Distribution Builder Pilot (DBP).
-
-Final distribution acceptance remains in progress.
-The unsigned MSIX is a development preview.
+The v1.2.0 Windows ZIP and standalone Setup EXE were published on [GitHub Releases](https://github.com/NathanVarner27/ProjectShell/releases/tag/v1.2.0). MSIX structural previews remain development artifacts, separate from Microsoft Store distribution.
 
 
 ## Local AI development guide

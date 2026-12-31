@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>projectshell.portable</id>
+    <version>1.3.0</version>
+    <title>ProjectShell Portable</title>
+    <authors>Nathan Varner</authors>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <licenseUrl>https://github.com/NathanVarner27/ProjectShell/blob/v1.3.0/LICENSE</licenseUrl>
+    <projectUrl>https://github.com/NathanVarner27/ProjectShell</projectUrl>
+    <description>Portable ProjectShell distribution using the verified Windows x64 release archive. Accessible local project and PowerShell session management with optional supervised local AI development, reviewed project context, dependency checks and project-specific memory. AI models and separately selected tools are not included. Source changes require explicit operator review.
+
+Run projectshell to open the manager. The portable package uses Windows PowerShell and does not execute the native installer. Windows executables remain Authenticode unsigned.
+
+Privacy policy: https://github.com/NathanVarner27/ProjectShell/blob/main/PRIVACY.md</description>
+    <summary>Accessible PowerShell project manager.</summary>
+    <tags>powershell developer-tools portable accessibility</tags>
+    <packageSourceUrl>https://github.com/NathanVarner27/ProjectShell/tree/main/packaging/chocolatey</packageSourceUrl>
+    <projectSourceUrl>https://github.com/NathanVarner27/ProjectShell/tree/a8619182153a6e0eb48df8915e6abc03554c5f92</projectSourceUrl>
+    <docsUrl>https://github.com/NathanVarner27/ProjectShell/blob/main/README.md</docsUrl>
+    <bugTrackerUrl>https://github.com/NathanVarner27/ProjectShell/issues</bugTrackerUrl>
+    <releaseNotes>https://github.com/NathanVarner27/ProjectShell/releases/tag/v1.3.0</releaseNotes>
+  </metadata>
+  <files>
+    <file src="tools\chocolateyInstall.ps1" target="tools" />
+    <file src="tools\chocolateyUninstall.ps1" target="tools" />
+  </files>
+</package>
