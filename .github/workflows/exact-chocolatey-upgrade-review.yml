@@ -1,0 +1,281 @@
+name: Exact ProjectShell Chocolatey lifecycle review
+on:
+  push:
+    branches: ['review/chocolatey-v1.3.0']
+  workflow_dispatch:
+permissions:
+  contents: read
+  attestations: read
+jobs:
+  review:
+    if: github.repository == 'NathanVarner27/ProjectShell' && github.ref == 'refs/heads/review/chocolatey-v1.3.0'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Verify immutable assets and pack exact public recipe
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $repo='NathanVarner27/ProjectShell'
+          $recipeSha='c7754d8b882b6389074ea2acd661c611af324cf7'
+          $releaseSha='a8619182153a6e0eb48df8915e6abc03554c5f92'
+          $root=Join-Path $env:RUNNER_TEMP 'ExactProjectShellChocolatey'
+          if(Test-Path -LiteralPath $root){throw 'Existing review directory.'}
+          $source=Join-Path $root 'packages'
+          $recipe=Join-Path $root 'recipe'
+          $evidence=Join-Path $root 'evidence'
+          New-Item -ItemType Directory -Path $source,(Join-Path $recipe 'tools'),$evidence | Out-Null
+          function Api($path){
+            $output=& gh api $path
+            if($LASTEXITCODE -ne 0){throw "GitHub readback failed: $path"}
+            ($output -join "`n") | ConvertFrom-Json
+          }
+          function CheckHash($path,$expected){
+            if((Get-FileHash -LiteralPath $path).Hash -ine $expected){throw "Hash mismatch: $path"}
+          }
+          $newZip='ProjectShell-v1.3.0-Windows-x64.zip'
+          $oldZip='ProjectShell-v1.2.0-Windows-x64.zip'
+          $newHash='c673879675784d0b8080fce537fc2c051d74ba43ae817f4f00e6e43812cb8214'
+          $oldHash='52b8405fe607698ca205b295af017dd2edbc8ffe46e899ed97974d26ff6ba7e6'
+          $oldPkgHash='4e0700e950b8a89819d1e3bed095e8a0ec8ea8fcd0e7147549c5ac6d31f525e8'
+          $release=Api "repos/$repo/releases/tags/v1.3.0"
+          if($release.draft -or $release.prerelease -or !$release.immutable -or $release.tag_name -cne 'v1.3.0'){throw 'Expected immutable public release.'}
+          $asset=@($release.assets | Where-Object name -ceq $newZip)
+          if($asset.Count -ne 1 -or $asset[0].digest -ine "sha256:$newHash"){throw 'Release ZIP digest mismatch.'}
+          $ref=Api "repos/$repo/git/ref/tags/v1.3.0"
+          if($ref.object.type -ne 'tag'){throw 'Expected annotated signed tag.'}
+          $tag=Api "repos/$repo/git/tags/$($ref.object.sha)"
+          if($tag.object.sha -cne $releaseSha -or !$tag.verification.verified){throw 'Exact signed release tag not verified.'}
+          & gh release verify v1.3.0 --repo $repo
+          if($LASTEXITCODE -ne 0){throw 'Release attestation failed.'}
+          $recipes=[ordered]@{
+            'projectshell.portable.nuspec'='0c4d1eb25bdc0d6c249153128a22c1d3d40967ee1abe27f990ec56f7aca33413'
+            'tools/chocolateyInstall.ps1'='64a9eed25dc6298944f38db833cd0b9c518171dbcd0d58360a4009c8916301d9'
+            'tools/chocolateyUninstall.ps1'='a8e905ea6bae44a3ffc35bbefb0ae37c3018d90551cbdca339b3acfadb66843a'
+          }
+          foreach($name in $recipes.Keys){
+            $blob=Api "repos/$repo/contents/packaging/chocolatey/${name}?ref=$recipeSha"
+            if($blob.type -ne 'file' -or $blob.encoding -ne 'base64'){throw "Missing recipe: $name"}
+            $path=Join-Path $recipe $name
+            [IO.File]::WriteAllBytes($path,[Convert]::FromBase64String($blob.content))
+            CheckHash $path $recipes[$name]
+          }
+          $privacy=Api "repos/$repo/contents/PRIVACY.md?ref=$recipeSha"
+          if($privacy.type -ne 'file' -or $privacy.size -le 0){throw 'Public privacy policy missing.'}
+          Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/$repo/releases/download/v1.3.0/$newZip" -OutFile (Join-Path $root $newZip)
+          CheckHash (Join-Path $root $newZip) $newHash
+          & gh release verify-asset v1.3.0 (Join-Path $root $newZip) --repo $repo
+          if($LASTEXITCODE -ne 0){throw 'Release asset verification failed.'}
+          Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/$repo/releases/download/v1.2.0/$oldZip" -OutFile (Join-Path $root $oldZip)
+          CheckHash (Join-Path $root $oldZip) $oldHash
+          $oldPackage=Join-Path $source 'projectshell.portable.1.2.0.nupkg'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://community.chocolatey.org/api/v2/package/projectshell.portable/1.2.0' -OutFile $oldPackage
+          CheckHash $oldPackage $oldPkgHash
+          Push-Location $recipe
+          try {
+            & choco pack projectshell.portable.nuspec --output-directory $source
+            if($LASTEXITCODE -ne 0){throw 'Chocolatey pack failed.'}
+          } finally {Pop-Location}
+          $newPackage=Join-Path $source 'projectshell.portable.1.3.0.nupkg'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive=[IO.Compression.ZipFile]::OpenRead($newPackage)
+          try {
+            $names=@('projectshell.portable.nuspec','tools/chocolateyInstall.ps1','tools/chocolateyUninstall.ps1','_rels/.rels','[Content_Types].xml')
+            if(@($archive.Entries.FullName | Select-Object -Unique).Count -ne $archive.Entries.Count){throw 'Duplicate package entries.'}
+            foreach($entry in $archive.Entries){
+              if($entry.FullName -cnotin $names -and $entry.FullName -notmatch '^package/services/metadata/core-properties/[^/]+\.psmdcp$'){throw "Unexpected package payload: $($entry.FullName)"}
+            }
+            foreach($name in $names){if(!$archive.GetEntry($name)){throw "Missing package member: $name"}}
+            foreach($name in ($recipes.Keys | Where-Object {$_ -like 'tools/*'})){
+              $stream=$archive.GetEntry($name).Open()
+              try {
+                $hasher=[Security.Cryptography.SHA256]::Create()
+                try {$hash=[BitConverter]::ToString($hasher.ComputeHash($stream)).Replace('-','')} finally {$hasher.Dispose()}
+                if($hash -ine $recipes[$name]){throw "Packed script mismatch: $name"}
+              } finally {$stream.Dispose()}
+            }
+            $reader=[IO.StreamReader]::new($archive.GetEntry('projectshell.portable.nuspec').Open())
+            try {[xml]$actual=$reader.ReadToEnd()} finally {$reader.Dispose()}
+            [xml]$expected=Get-Content -LiteralPath (Join-Path $recipe 'projectshell.portable.nuspec') -Raw
+            $m=$actual.package.metadata
+            foreach($name in @('id','version','title','authors','licenseUrl','projectUrl','description','summary','tags','packageSourceUrl','projectSourceUrl','docsUrl','bugTrackerUrl','releaseNotes','requireLicenseAcceptance')){
+              if([string]$m.$name -cne [string]$expected.package.metadata.$name){throw "Package metadata mismatch: $name"}
+            }
+            if($m.id -cne 'projectshell.portable' -or $m.version -cne '1.3.0' -or $m.dependencies){throw 'Wrong package identity or unexpected dependencies.'}
+          } finally {$archive.Dispose()}
+          Copy-Item -LiteralPath $newPackage -Destination $evidence
+          [ordered]@{ReleaseTag='v1.3.0';ReleaseSource=$releaseSha;RecipeSource=$recipeSha;Immutable=$true;OldPackageSHA256=$oldPkgHash;OldZipSHA256=$oldHash;NewZipSHA256=$newHash;CandidatePackageSHA256=(Get-FileHash -LiteralPath $newPackage).Hash.ToLowerInvariant();RecipeHashes=$recipes;PackReadbackVerified=$true;ActualChocolateyInstallUpgradeUninstallVerified=$false;PublicationPerformed=$false} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $evidence 'receipt.json') -Encoding UTF8
+          Write-Host 'PASS: immutable release, exact old package, exact candidate pack and metadata.'
+      - name: Real disposable Windows Chocolatey lifecycle
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_OS -cne 'Windows'){throw 'Hosted disposable runner only.'}
+          $principal=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+          if(!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Elevated hosted runner required.'}
+          $root=Join-Path $env:RUNNER_TEMP 'ExactProjectShellChocolatey'
+          $source=Join-Path $root 'packages'
+          $lib=Join-Path $env:ChocolateyInstall 'lib\projectshell.portable'
+          $bin=Join-Path $env:ChocolateyInstall 'bin'
+          $launcher=Join-Path $bin 'projectshell.cmd'
+          $launcherHash='6ee50fa96f72c8be26ecae082d6ce67f9df8f61d756f6ee5acab4400911fd787'
+          $userData=Join-Path $env:LOCALAPPDATA 'ProjectShell'
+          $receiptPath=Join-Path $root 'evidence\receipt.json'
+          $receipt=Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
+          function Assert-Version($version){
+            $rows=@(& choco list --exact projectshell.portable --limit-output)
+            if($LASTEXITCODE -ne 0 -or $rows.Count -ne 1 -or $rows[0] -cne "projectshell.portable|$version"){throw "Installed package version mismatch: $($rows -join '; ')"}
+          }
+          function Assert-RegistryClear {
+            foreach($path in @('HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')){
+              if(Test-Path -LiteralPath $path){
+                $matches=@(Get-ChildItem -LiteralPath $path | Get-ItemProperty | Where-Object {$_.DisplayName -match '(?i)ProjectShell' -or $_.PSChildName -match '(?i)ProjectShell'})
+                if($matches.Count){throw 'Unexpected native registered installation.'}
+              }
+            }
+          }
+          function Assert-Absent {
+            $rows=@(& choco list --exact projectshell.portable --limit-output)
+            if($LASTEXITCODE -ne 0 -or $rows.Count){throw 'Existing package or list failed.'}
+            if(@(Get-ChildItem -LiteralPath $bin -Filter 'projectshell*' -Force).Count -or (Test-Path -LiteralPath $lib)){throw 'Existing package files or launcher.'}
+            if(Get-Command projectshell -ErrorAction SilentlyContinue){throw 'Another ProjectShell launcher is on PATH.'}
+            Assert-RegistryClear
+          }
+          Assert-Absent
+          if((Test-Path -LiteralPath $userData) -or [Environment]::GetEnvironmentVariable('PROJECTSHELL_DATA_ROOT','User') -or $env:PROJECTSHELL_DATA_ROOT -or (Get-Process -Name 'ProjectShell*' -ErrorAction SilentlyContinue)){throw 'Existing ProjectShell state.'}
+          $data=Join-Path $root 'synthetic-project-data'
+          New-Item -ItemType Directory -Path $data,$userData | Out-Null
+          $sentinels=@{}
+          foreach($dir in @($data,$userData)){
+            $sentinel=Join-Path $dir 'preserve.txt'
+            [IO.File]::WriteAllText($sentinel,'Disposable ProjectShell Chocolatey preservation sentinel.')
+            $sentinels[$sentinel]=(Get-FileHash -LiteralPath $sentinel).Hash
+          }
+          function Assert-Sentinels {
+            foreach($path in $sentinels.Keys){if((Get-FileHash -LiteralPath $path).Hash -cne $sentinels[$path]){throw "Unrelated data changed: $path"}}
+            Assert-RegistryClear
+          }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          function Assert-InstalledZip($zip,$version){
+            Assert-Version $version
+            $launchers=@(Get-ChildItem -LiteralPath $bin -Filter 'projectshell*' -Force)
+            if($launchers.Count -ne 1 -or $launchers[0].FullName -ine $launcher -or ($launchers[0].Attributes -band [IO.FileAttributes]::ReparsePoint) -or (Get-FileHash -LiteralPath $launcher).Hash -ine $launcherHash){throw 'Launcher readback mismatch.'}
+            $tools=Join-Path $lib 'tools'
+            $archive=[IO.Compression.ZipFile]::OpenRead((Join-Path $root $zip))
+            try {
+              $count=0
+              foreach($entry in $archive.Entries){
+                if(!$entry.Name){continue}
+                if($entry.FullName -match '(^[/\\]|:|(^|[/\\])\.\.([/\\]|$))'){throw 'Unsafe release path.'}
+                $install=Join-Path $tools $entry.FullName
+                if(!(Test-Path -LiteralPath $install -PathType Leaf)){throw "Missing installed release file: $($entry.FullName)"}
+                $actual=Get-FileHash -LiteralPath $install
+                $stream=$entry.Open()
+                try {
+                  $hasher=[Security.Cryptography.SHA256]::Create()
+                  try {$hash=[BitConverter]::ToString($hasher.ComputeHash($stream)).Replace('-','')} finally {$hasher.Dispose()}
+                } finally {$stream.Dispose()}
+                if($actual.Hash -ine $hash){throw "Installed release file mismatch: $($entry.FullName)"}
+                if($entry.Name -like '*.exe' -and !(Test-Path -LiteralPath ($install+'.ignore') -PathType Leaf)){throw 'Native shim suppression missing.'}
+                $count++
+              }
+            } finally {$archive.Dispose()}
+            if($count -lt 1){throw 'No installed payload verified.'}
+            Assert-Sentinels
+            return $count
+          }
+          & choco install projectshell.portable --version=1.2.0 --source="$source" -y --no-progress
+          if($LASTEXITCODE -ne 0){throw 'Real Chocolatey 1.2.0 installation failed.'}
+          $oldCount=Assert-InstalledZip 'ProjectShell-v1.2.0-Windows-x64.zip' '1.2.0'
+          & choco upgrade projectshell.portable --version=1.3.0 --source="$source" -y --no-progress
+          if($LASTEXITCODE -ne 0){throw 'Real Chocolatey upgrade failed.'}
+          $newCount=Assert-InstalledZip 'ProjectShell-v1.3.0-Windows-x64.zip' '1.3.0'
+          foreach($module in @('ProjectShell.ps1','ProjectShell.Workspaces.ps1','ProjectShell.Catalogue.ps1','ProjectShell.Migration.ps1','ProjectShell.AI.ps1','ProjectShell.OpenCode.ps1','ProjectShell.Projects.ps1','ProjectShell.Development.ps1')){
+            $tokens=$null;$errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path (Join-Path $lib 'tools') $module),[ref]$tokens,[ref]$errors)
+            if($errors.Count){throw "PowerShell parse failure in installed $module"}
+          }
+          & choco uninstall projectshell.portable -y --no-progress
+          if($LASTEXITCODE -ne 0){throw 'Real Chocolatey uninstall failed.'}
+          Assert-Absent
+          Assert-Sentinels
+          & choco install projectshell.portable --version=1.3.0 --source="$source" -y --no-progress
+          if($LASTEXITCODE -ne 0){throw 'Real Chocolatey fresh install failed.'}
+          $freshCount=Assert-InstalledZip 'ProjectShell-v1.3.0-Windows-x64.zip' '1.3.0'
+          & choco uninstall projectshell.portable -y --no-progress
+          if($LASTEXITCODE -ne 0){throw 'Real Chocolatey fresh uninstall failed.'}
+          Assert-Absent
+          Assert-Sentinels
+          $receipt.ActualChocolateyInstallUpgradeUninstallVerified=$true
+          $receipt | Add-Member NoteProperty OldInstalledReleaseFilesVerified $oldCount
+          $receipt | Add-Member NoteProperty UpgradedReleaseFilesVerified $newCount
+          $receipt | Add-Member NoteProperty FreshInstalledReleaseFilesVerified $freshCount
+          $receipt | Add-Member NoteProperty EightPowerShellModulesParseVerified $true
+          $receipt | Add-Member NoteProperty UnrelatedSyntheticDataPreserved $true
+          $receipt | Add-Member NoteProperty NativeRegistryInstallationAbsent $true
+          $receipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $receiptPath -Encoding UTF8
+          Write-Host 'PASS: real 1.2.0 install, 1.3.0 upgrade and uninstall, fresh 1.3.0 install and uninstall; exact payload and unrelated data verified.'
+      - name: Upload exact reviewed package and receipt
+        uses: actions/upload-artifact@v6
+        with:
+          name: ProjectShell-v1.3.0-Chocolatey-lifecycle-passed
+          path: ${{ runner.temp }}/ExactProjectShellChocolatey/evidence/
+          if-no-files-found: error
+  winget-validate:
+    if: github.repository == 'NathanVarner27/ProjectShell' && github.ref == 'refs/heads/review/chocolatey-v1.3.0'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify exact three reviewed WinGet manifests, schema and installer digest
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_SHA: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'ProjectShell-WinGet-1.3.0-Validation'
+          if(Test-Path -LiteralPath $root){throw 'Existing review directory.'}
+          $manifest=Join-Path $root 'manifest'
+          New-Item -ItemType Directory -Path $manifest | Out-Null
+          $files=[ordered]@{
+            'NathanVarner.ProjectShell.installer.yaml'='1f0507c2975218ff29577b99515dfcc6332fd68cfa80c19fd94bb501ddd6956c'
+            'NathanVarner.ProjectShell.locale.en-US.yaml'='209a81a036e95cd3713e1fc2e3354fc13691d760f917d43ab3937801e5ee296e'
+            'NathanVarner.ProjectShell.yaml'='213ec0b0df0b4fdadd664936af79c65302e2e928a5d0408f2c610d347237fc14'
+          }
+          foreach($name in $files.Keys){
+            $output=& gh api "repos/NathanVarner27/ProjectShell/contents/tests/winget-v1.3.0-review/${name}?ref=$env:REVIEW_SHA"
+            if($LASTEXITCODE -ne 0){throw "Manifest readback failed: $name"}
+            $blob=($output -join "`n") | ConvertFrom-Json
+            if($blob.type -ne 'file' -or $blob.encoding -ne 'base64'){throw 'Expected exact manifest file.'}
+            $path=Join-Path $manifest $name
+            [IO.File]::WriteAllBytes($path,[Convert]::FromBase64String($blob.content))
+            if((Get-FileHash -LiteralPath $path).Hash -ine $files[$name]){throw "Manifest hash mismatch: $name"}
+          }
+          $repo='NathanVarner27/ProjectShell'
+          $assetName='ProjectShell-v1.3.0-Windows-x64-Setup.exe'
+          $expected='85dcc1da74eee5e52db4c0bb244442841478d6ddca7928753f06340bc5cdff84'
+          $installer=Join-Path $root $assetName
+          $output=& gh api "repos/$repo/releases/tags/v1.3.0"
+          if($LASTEXITCODE -ne 0){throw 'Release readback failed.'}
+          $release=($output -join "`n") | ConvertFrom-Json
+          $asset=@($release.assets | Where-Object name -ceq $assetName)
+          if($release.draft -or $release.prerelease -or !$release.immutable -or $asset.Count -ne 1 -or $asset[0].digest -ine "sha256:$expected"){throw 'Exact immutable release asset not verified.'}
+          Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/$repo/releases/download/v1.3.0/$assetName" -OutFile $installer
+          if((Get-FileHash -LiteralPath $installer).Hash -ine $expected){throw 'Installer content digest mismatch.'}
+          & gh release verify-asset v1.3.0 $installer --repo $repo
+          if($LASTEXITCODE -ne 0){throw 'Installer release attestation failed.'}
+          $winget=Get-Command winget.exe -CommandType Application -ErrorAction Stop
+          & $winget.Source --version
+          if($LASTEXITCODE -ne 0){throw 'Installed WinGet client is unavailable.'}
+          & $winget.Source validate --manifest $manifest
+          if($LASTEXITCODE -ne 0){throw 'WinGet native manifest/schema validation failed.'}
+          [ordered]@{ManifestHashes=$files;InstallerSHA256=$expected;NativeWinGetValidationPassed=$true;ActualInstallVerified=$false;Submitted=$false} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $root 'receipt.json') -Encoding UTF8
+          Write-Host 'PASS: exact candidate manifests, native WinGet validation, immutable installer digest and attestation. No installation or submission.'
+      - name: Upload validation receipt
+        uses: actions/upload-artifact@v6
+        with:
+          name: ProjectShell-v1.3.0-WinGet-validation-passed
+          path: ${{ runner.temp }}/ProjectShell-WinGet-1.3.0-Validation/receipt.json
+          if-no-files-found: error
