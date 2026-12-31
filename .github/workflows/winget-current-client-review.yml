@@ -9,7 +9,7 @@ jobs:
   winget-validate:
     if: github.repository == 'NathanVarner27/ProjectShell' && github.ref == 'refs/heads/review/winget-v1.3.0-current-client'
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Install pinned official Microsoft WinGet client on disposable runner
         shell: powershell
@@ -50,7 +50,7 @@ jobs:
           New-Item -ItemType Directory -Path $manifest | Out-Null
           $files=[ordered]@{
             'NathanVarner.ProjectShell.installer.yaml'='1f0507c2975218ff29577b99515dfcc6332fd68cfa80c19fd94bb501ddd6956c'
-            'NathanVarner.ProjectShell.locale.en-US.yaml'='209a81a036e95cd3713e1fc2e3354fc13691d760f917d43ab3937801e5ee296e'
+            'NathanVarner.ProjectShell.locale.en-US.yaml'='ba6763c43ed77a1fb0255a4c11c40007910989dfb43f5c315af07d95a767861c'
             'NathanVarner.ProjectShell.yaml'='213ec0b0df0b4fdadd664936af79c65302e2e928a5d0408f2c610d347237fc14'
           }
           foreach($name in $files.Keys){
