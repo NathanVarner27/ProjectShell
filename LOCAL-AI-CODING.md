@@ -8,6 +8,19 @@ computer can run a capable coding model. Use AI Development Engines > OpenCode
 dependencies, and benchmark an installed model. Downloads and installation are
 operator-approved and license-dependent.
 
+## Launch-time checks
+Before inference, ProjectShell checks the selected native handler and its exact
+loopback listener, offers the reviewed local-only startup if stopped, and checks
+installed models. It never starts a duplicate engine, automatically installs
+or pulls a model, or retries inference. Missing required files can be linked
+or acquired through the existing approval-based setup routes. Optional Git,
+GitHub CLI, Python, Node.js/npm and PowerShell 7 are reported without blocking
+a route that does not need them. Detected files are not proof of compatibility.
+Native controls also require Node.js/npm and the reviewed OpenCode 1.19.6 TUI dependency receipt;
+if missing, use portable/Prepare-ProjectShell-Tui-Dependencies.ps1 with
+PowerShell 7 and Node.js/npm. Interface-only review never requires Ollama;
+direct Ollama coding does not require OpenCode or the UI dependency tree.
+
 ## Moving a project from another AI assistant
 
 1. Keep the project source on the computer. Make a short handoff Markdown file

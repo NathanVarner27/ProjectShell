@@ -213,6 +213,7 @@ try{
     Refuses {Assert-PSAI30ExtendedContext ([pscustomobject]@{Hardware=$low}) $four} 'expanded-context low host RAM refused'
     $pv=Get-PSAI30FinalPreview ([pscustomobject]@{response=("x"+[char]27+"[31m"+('a'*2000));thinking='not retained'})
     Check ($pv.Truncated -and $pv.Length -gt 1024 -and $pv.Text.Length -eq 1024 -and $pv.Text -notmatch '[^\x20-\x7e]' -and $pv.Text -notmatch 'not retained') 'bounded printable final-answer diagnostic never includes reasoning or control characters'
+    function Confirm-PSAI48LaunchPrerequisites {param($Project,[switch]$RequireOpenCode,[switch]$RequireLocal,[switch]$RequireNode,[string]$Model) return (Get-PSAI29Observation).Discovery}
     # Exercise batch orchestration with its exact selection, approval and
     # callback. Do not invoke an actual local handler from the fixture.
     function Get-PSAI29Observation { return [pscustomobject]@{Connected=$true;Running=@();Storage=$s;Inventory=$inv;Hardware=$h;Discovery=[pscustomobject]@{OpenCode='';Ollama='D:\Fixture\ollama.exe';Models='D:\Fixture\Models';ModelsDirectoryExists=$true}} }
