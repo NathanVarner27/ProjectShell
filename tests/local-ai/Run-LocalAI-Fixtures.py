@@ -41,7 +41,7 @@ def run_fixtures():
     ps=pathlib.Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
     need(ps.is_file(),'Windows PowerShell 5.1 missing')
     src={p.name:p.read_text(encoding='utf-8-sig') for p in APP.glob('*.ps1')}
-    for stage, marker in [('A20','PASS: A20G'),('A22B','PASS: A22B portable review completed.'),('A23A','PASS: A23A metadata-only workspace review completed.'),('A23B','PASS: A23B copy-only workspace fixture completed.'),('A23C','PASS: A23C readiness fixture completed.'),('A25','PASS: A25 fixture completed'),('A48','PASS: A48 launch preflight fixtures completed.')]:
+    for stage, marker in [('A20','PASS: A20G'),('A22B','PASS: A22B portable review completed.'),('A23A','PASS: A23A metadata-only workspace review completed.'),('A23B','PASS: A23B copy-only workspace fixture completed.'),('A23C','PASS: A23C readiness fixture completed.'),('A25','PASS: A25 fixture completed'),('A48','PASS: A48 launch preflight fixtures completed.'),('A50','PASS: A50 isolated handler launch fixtures completed.'),('A51','PASS: A51 hardware-aware handoff model selection fixtures completed.'),('A52','PASS: A52 structured local proposal transfer fixtures completed.')]:
         payload=json.dumps({'sources':src,'tests':(ROOT/'Fixtures'/f'{stage}.ps1').read_text(encoding='utf-8-sig'),'fixture_root':str(ROOT),'python':str(pathlib.Path(sys.executable).resolve())},ensure_ascii=True).encode('ascii')
         out=run([ps,'-NoLogo','-NoProfile','-NonInteractive','-Command',BOOT],input=payload,timeout=240)
         # A20 originally has 13 exact PASS markers. Check the 13 count and final catalogue marker separately.

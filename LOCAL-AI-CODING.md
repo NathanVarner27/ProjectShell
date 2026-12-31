@@ -20,6 +20,22 @@ Native controls also require Node.js/npm and the reviewed OpenCode 1.19.6 TUI de
 if missing, use portable/Prepare-ProjectShell-Tui-Dependencies.ps1 with
 PowerShell 7 and Node.js/npm. Interface-only review never requires Ollama;
 direct Ollama coding does not require OpenCode or the UI dependency tree.
+Native handoff offers an explicit selection from installed exact-digest models
+that meet the current 4096-context RAM and storage checks. A 3/3 direct coding
+microbenchmark is labelled separately from context-only diagnostics; 7B still
+requires its current exact benchmark evidence. No automatic model switch, and
+no model gains file-edit or execution tools.
+Session 20 can generate one structured exact-replacement proposal from a
+selected source excerpt using a local model, then transfer the validated JSON
+straight to the existing OLD/NEW review without a clipboard. Missing, duplicate
+or outside-excerpt anchors and incomplete output are refused. The explicit
+private-copy, reviewed test-command and original-file promotion approvals remain.
+
+Guided Ollama startup uses a hidden launcher with separate stdout.log and
+stderr.log in the displayed handler session folder. If Ollama exits while
+OpenCode is running, interrupt the retry, return to ProjectShell, and review
+the handler logs; do not start a duplicate server or assume a model response
+completed. A recovered handler still needs fresh launch-time checks.
 
 ## Moving a project from another AI assistant
 
