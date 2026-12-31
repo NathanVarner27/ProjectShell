@@ -1,0 +1,91 @@
+name: Exact ProjectShell WinGet current client validation
+on:
+  push:
+    branches: ['review/winget-v1.3.0-current-client']
+permissions:
+  contents: read
+  attestations: read
+jobs:
+  winget-validate:
+    if: github.repository == 'NathanVarner27/ProjectShell' && github.ref == 'refs/heads/review/winget-v1.3.0-current-client'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install pinned official Microsoft WinGet client on disposable runner
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Disposable GitHub-hosted runner required.' }
+          $root=Join-Path $env:RUNNER_TEMP 'Winget-1.30.320-Validator'
+          if (Test-Path $root) { throw 'Existing review directory.' }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $base='https://github.com/microsoft/winget-cli/releases/download/v1.30.320'
+          $bundle=Join-Path $root 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle'
+          $deps=Join-Path $root 'DesktopAppInstaller_Dependencies.zip'
+          Invoke-WebRequest -UseBasicParsing -Uri "$base/Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle" -OutFile $bundle
+          Invoke-WebRequest -UseBasicParsing -Uri "$base/DesktopAppInstaller_Dependencies.zip" -OutFile $deps
+          if ((Get-FileHash $bundle).Hash -ine 'b2e5161a4e767b18965712a709ddb1b9c01e277a315deb0e125637fa2e627a3c' -or (Get-FileHash $deps).Hash -ine '30201a7a84d2204ec2f22729794f86f726cde5c6f33437d1e54a2bc113b500a0') { throw 'Official validator digest mismatch.' }
+          Expand-Archive -LiteralPath $deps -DestinationPath (Join-Path $root 'dependencies')
+          $depsX64=@(Get-ChildItem -LiteralPath (Join-Path $root 'dependencies\x64') -Filter '*.appx' -File)
+          if ($depsX64.Count -ne 3) { throw 'Unexpected official x64 dependency count.' }
+          Add-AppxPackage -Path $bundle -DependencyPath @($depsX64.FullName) -ErrorAction Stop
+          $pkg=Get-AppxPackage -Name Microsoft.DesktopAppInstaller | Sort-Object Version -Descending | Select-Object -First 1
+          if (!$pkg -or $pkg.Publisher -notmatch 'Microsoft Corporation') { throw 'Expected registered Microsoft Desktop App Installer.' }
+          $winget=Join-Path $pkg.InstallLocation 'winget.exe'
+          if (!(Test-Path -LiteralPath $winget -PathType Leaf)) { throw 'Registered validator executable missing.' }
+          $version=& $winget --version
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^v?1\.(2[89]|[3-9][0-9])\.') { throw "Validator still obsolete: $version" }
+          "REVIEW_WINGET=$winget" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "PASS: official current WinGet $version"
+      - name: Verify exact three reviewed WinGet manifests, schema and installer digest
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_SHA: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'ProjectShell-WinGet-1.3.0-Validation'
+          if(Test-Path -LiteralPath $root){throw 'Existing review directory.'}
+          $manifest=Join-Path $root 'manifest'
+          New-Item -ItemType Directory -Path $manifest | Out-Null
+          $files=[ordered]@{
+            'NathanVarner.ProjectShell.installer.yaml'='1f0507c2975218ff29577b99515dfcc6332fd68cfa80c19fd94bb501ddd6956c'
+            'NathanVarner.ProjectShell.locale.en-US.yaml'='209a81a036e95cd3713e1fc2e3354fc13691d760f917d43ab3937801e5ee296e'
+            'NathanVarner.ProjectShell.yaml'='213ec0b0df0b4fdadd664936af79c65302e2e928a5d0408f2c610d347237fc14'
+          }
+          foreach($name in $files.Keys){
+            $output=& gh api "repos/NathanVarner27/ProjectShell/contents/tests/winget-v1.3.0-review/${name}?ref=$env:REVIEW_SHA"
+            if($LASTEXITCODE -ne 0){throw "Manifest readback failed: $name"}
+            $blob=($output -join "`n") | ConvertFrom-Json
+            if($blob.type -ne 'file' -or $blob.encoding -ne 'base64'){throw 'Expected exact manifest file.'}
+            $path=Join-Path $manifest $name
+            [IO.File]::WriteAllBytes($path,[Convert]::FromBase64String($blob.content))
+            if((Get-FileHash -LiteralPath $path).Hash -ine $files[$name]){throw "Manifest hash mismatch: $name"}
+          }
+          $repo='NathanVarner27/ProjectShell'
+          $assetName='ProjectShell-v1.3.0-Windows-x64-Setup.exe'
+          $expected='85dcc1da74eee5e52db4c0bb244442841478d6ddca7928753f06340bc5cdff84'
+          $installer=Join-Path $root $assetName
+          $output=& gh api "repos/$repo/releases/tags/v1.3.0"
+          if($LASTEXITCODE -ne 0){throw 'Release readback failed.'}
+          $release=($output -join "`n") | ConvertFrom-Json
+          $asset=@($release.assets | Where-Object name -ceq $assetName)
+          if($release.draft -or $release.prerelease -or !$release.immutable -or $asset.Count -ne 1 -or $asset[0].digest -ine "sha256:$expected"){throw 'Exact immutable release asset not verified.'}
+          Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/$repo/releases/download/v1.3.0/$assetName" -OutFile $installer
+          if((Get-FileHash -LiteralPath $installer).Hash -ine $expected){throw 'Installer content digest mismatch.'}
+          & gh release verify-asset v1.3.0 $installer --repo $repo
+          if($LASTEXITCODE -ne 0){throw 'Installer release attestation failed.'}
+          $winget=$env:REVIEW_WINGET
+          if (!(Test-Path -LiteralPath $winget -PathType Leaf)) { throw 'Validated client path missing.' }
+          & $winget --version
+          if($LASTEXITCODE -ne 0){throw 'Installed WinGet client is unavailable.'}
+          & $winget validate --manifest $manifest
+          if($LASTEXITCODE -ne 0){throw 'WinGet native manifest/schema validation failed.'}
+          [ordered]@{ManifestHashes=$files;InstallerSHA256=$expected;NativeWinGetValidationPassed=$true;ActualInstallVerified=$false;Submitted=$false} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $root 'receipt.json') -Encoding UTF8
+          Write-Host 'PASS: exact candidate manifests, native WinGet validation, immutable installer digest and attestation. No installation or submission.'
+      - name: Upload validation receipt
+        uses: actions/upload-artifact@v6
+        with:
+          name: ProjectShell-v1.3.0-WinGet-validation-passed
+          path: ${{ runner.temp }}/ProjectShell-WinGet-1.3.0-Validation/receipt.json
+          if-no-files-found: error
