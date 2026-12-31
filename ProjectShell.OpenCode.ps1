@@ -1724,7 +1724,8 @@ function Get-PSOpenCodeInteractiveGate($Evidence) {
     if([double]::IsNaN($free) -or [double]::IsInfinity($free) -or $free -lt 2.5){return 'BLOCKED_RAM'}
     return 'ELIGIBLE_FOR_EXPLICIT_LAUNCH'
 }
-function New-PSOpenCodeInteractiveStartInfo($Plan,[switch]$SyntheticOnly,[switch]$CodingReview) {
+function New-PSOpenCodeInteractiveStartInfo($Plan,[switch]$SyntheticOnly,[switch]$CodingReview,[string]$HandoffModel='') {
+    if($HandoffModel -and (-not $SyntheticOnly -or -not $CodingReview -or $HandoffModel -cnotin @(Get-PSOpenCodeLocalModelCatalog|ForEach-Object Model))){throw 'Explicit reviewed handoff model and isolated coding route required.'}
     if($CodingReview -and -not $SyntheticOnly){throw "Coding review requires an isolated synthetic workspace."}
     if(-not $Plan -or [string]$Plan.Mode -cne 'New' -or [string]$Plan.Model -cnotmatch '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}:[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$' -or $Plan.Model -match '(?i)(^|[:.-])cloud($|[:.-])'){throw 'Only a new session with explicit local model is allowed for this pilot.'}
     if($Plan.Arguments.Count -ne 2 -or $Plan.Arguments[0] -cne '--model' -or $Plan.Arguments[1] -cne ('ollama/'+$Plan.Model)){throw 'Unexpected CLI arguments.'}
@@ -1732,7 +1733,7 @@ function New-PSOpenCodeInteractiveStartInfo($Plan,[switch]$SyntheticOnly,[switch
     $external=$Plan.Config.permission.external_directory
     $externalDenied=$external -is [string] -and $external -ceq 'deny'
     if($SyntheticOnly){
-        $expectedModel=Get-PSAI31SyntheticModel -CodingReview:$CodingReview
+        $expectedModel=if($HandoffModel){$HandoffModel}else{Get-PSAI31SyntheticModel -CodingReview:$CodingReview}
         if($Plan.Config.provider.ollama.options.baseURL -cne 'http://127.0.0.1:11434/v1' -or $Plan.Model -cne $expectedModel -or $Plan.WorkingDirectory -cne (Join-Path $Plan.Runtime.Root 'EmptyWorkspace') -or $external -isnot [System.Collections.IDictionary]){throw 'Synthetic inference requires the exact local model, endpoint, empty workspace and deny map.'}
         if(@(Get-ChildItem -LiteralPath $Plan.WorkingDirectory -Force -ErrorAction Stop).Count){throw 'Synthetic workspace must be empty.'}
         if(-not (Test-PSOpenCodeSyntheticCompactionPolicy $Plan.Config)){throw 'Synthetic compaction policy missing.'}
@@ -2547,7 +2548,7 @@ function Get-PSAI31ExpectedAnswer([string]$Marker){
     if($Marker -cnotmatch '^PS_[A-F0-9]{6}$'){throw 'Invalid synthetic marker.'}
     return ($Marker+':10')
 }
-function Assert-PSOpenCodeSyntheticResources([string]$Exe,[string]$Project,[string]$Root,$Discovery,[string]$Model='qwen3:0.6b'){
+function Assert-PSOpenCodeSyntheticResources([string]$Exe,[string]$Project,[string]$Root,$Discovery,[string]$Model='qwen3:0.6b',[switch]$HandoffReview){
     Assert-PSOpenCodeInterfaceResources $Exe $Project $Root
     if(-not (Test-Path -LiteralPath $Discovery.Models -PathType Container)){throw 'Dedicated Ollama model directory missing.'}
     foreach($pair in @(@($Discovery.Ollama,$Discovery.Models),@($Discovery.Ollama,$Root))){
@@ -2558,7 +2559,8 @@ function Assert-PSOpenCodeSyntheticResources([string]$Exe,[string]$Project,[stri
     $os=Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
     if($null -eq $os.FreePhysicalMemory -or ([double]$os.FreePhysicalMemory/1MB) -lt 2.5){throw 'Synthetic local inference needs at least 2.5 GiB free physical RAM.'}
     $state=Get-ProjectShellLocalOllamaState
-    if($Model -cnotin @('qwen3:0.6b','qwen2.5-coder:7b') -or -not $state.Reachable -or $state.Installed -cnotcontains $Model -or @($state.Running).Count){throw 'Expected exact installed reviewed model and idle local Ollama.'}
+    $allowed=if($HandoffReview){@(Get-PSOpenCodeLocalModelCatalog|ForEach-Object Model)}else{@('qwen3:0.6b','qwen2.5-coder:7b')}
+    if($Model -cnotin $allowed -or -not $state.Reachable -or $state.Installed -cnotcontains $Model -or @($state.Running).Count){throw 'Expected exact installed reviewed model and idle local Ollama.'}
 }
 function Show-PSOpenCodeSyntheticInference($Project,[switch]$FixtureRead,[switch]$Automatic,$Reference=$null,[switch]$CodingReview){
     try{
@@ -3075,15 +3077,63 @@ const plugin = {
 export default plugin;
 '@
 }
+# A51: an explicit model selection for a reviewed native handoff, never an
+# automatic fallback. Coding quality and basic context review remain distinct.
+function Get-PSAI51HandoffRows($Plan,$Results){
+    $rank=@(Get-PSAI29MeasuredRecommendations $Plan $Results)
+    $catalog=@(Get-PSOpenCodeLocalModelCatalog|ForEach-Object Model)
+    foreach($row in @($Plan.Rows)){
+        if(-not $row.Installed -or $row.Model -cnotin $catalog -or $row.Digest -cnotmatch '^[a-f0-9]{64}$'){continue}
+        $minimum=[math]::Max(4.0,([double]$row.EstimateGiB+2.0))
+        $passed=@($rank|Where-Object {$_.Model -ceq $row.Model -and $_.Digest -ceq $row.Digest}).Count -eq 1
+        $quality=if($passed){'3/3 direct coding microbenchmark'}elseif($row.Purpose -ceq 'Diagnostic only'){'Diagnostic context only'}else{'Context review only; coding unverified'}
+        $decision=if($row.Decision -cne 'BENCHMARK_CANDIDATE'){$row.Decision}elseif($null -eq $Plan.Hardware.FreeRAMGB -or [double]$Plan.Hardware.FreeRAMGB -lt $minimum){'INSUFFICIENT_4096_RAM'}elseif($row.Model -ceq 'qwen2.5-coder:7b' -and -not $passed){'7B_BENCHMARK_REQUIRED'}else{'ELIGIBLE'}
+        [pscustomobject]@{Model=$row.Model;Digest=$row.Digest;MinimumRAMGiB=[math]::Round($minimum,2);Quality=$quality;CodingMicrobenchPassed=[bool]$passed;Decision=$decision}
+    }
+}
+function Get-PSAI51HandoffContext($Project,$Discovery){
+    $o=Get-PSAI29Observation
+    if($o.Discovery.Ollama -ine $Discovery.Ollama -or $o.Discovery.Models -ine $Discovery.Models -or $o.Discovery.OpenCode -ine $Discovery.OpenCode){throw 'Reviewed executable or model store changed.'}
+    if(-not $o.Connected -or @($o.Running).Count){throw 'Verified idle handler required for model selection.'}
+    $plan=ConvertTo-PSAI29Plan $o.Hardware $o.Storage $o.Connected $o.Inventory
+    $saved=@(Read-PSAI29BenchmarkReceipts $Project)
+    $rows=@(Get-PSAI51HandoffRows $plan (@($script:PSAI29Results|Where-Object {$null -ne $_})+$saved))
+    return [pscustomobject]@{Observation=$o;Plan=$plan;Rows=$rows}
+}
+function Select-PSAI51HandoffModel($Project,$Discovery){
+    $context=Get-PSAI51HandoffContext $Project $Discovery
+    Write-Host 'REVIEWED HANDOFF | Current 4096-context candidates'
+    $context.Rows|Select-Object Model,MinimumRAMGiB,Quality,Decision|Format-Table -AutoSize|Out-Host
+    Write-Host ('Free physical RAM GiB: '+$context.Observation.Hardware.FreeRAMGB)
+    Write-Host 'No autonomous coding claim. Context-only models may misread files; review all answers. No automatic fallback.'
+    $eligible=@($context.Rows|Where-Object Decision -ceq 'ELIGIBLE'|Sort-Object @{Expression='CodingMicrobenchPassed';Descending=$true},MinimumRAMGiB,Model)
+    if(-not $eligible.Count){Write-Warning 'No installed reviewed model fits the current context/resource gates. Free RAM or use AI Benchmark and Setup to link, benchmark or add a model.';return}
+    for($i=0;$i -lt $eligible.Count;$i++){Write-Host (' {0}. {1} | {2} | >= {3} GiB free RAM' -f ($i+1),$eligible[$i].Model,$eligible[$i].Quality,$eligible[$i].MinimumRAMGiB)}
+    $n=0
+    if(-not [int]::TryParse((Read-Host 'Choose reviewed handoff model (0 cancels)'),[ref]$n) -or $n -lt 1 -or $n -gt $eligible.Count){return}
+    return $eligible[$n-1]
+}
+function Assert-PSAI51HandoffGate($Project,$Discovery,$Choice){
+    if(-not $Choice -or $Choice.Decision -cne 'ELIGIBLE'){throw 'Explicit handoff model selection required.'}
+    $fresh=Get-PSAI51HandoffContext $Project $Discovery
+    $row=@($fresh.Rows|Where-Object {$_.Model -ceq $Choice.Model -and $_.Digest -ceq $Choice.Digest -and $_.Decision -ceq 'ELIGIBLE' -and $_.CodingMicrobenchPassed -eq $Choice.CodingMicrobenchPassed})
+    if($row.Count -ne 1){throw 'Handoff model identity, benchmark evidence or available RAM changed. Reopen model selection.'}
+    $planRow=@($fresh.Plan.Rows|Where-Object {$_.Model -ceq $Choice.Model -and $_.Digest -ceq $Choice.Digest})
+    if($planRow.Count -ne 1){throw 'Exact handoff model plan missing.'}
+    Assert-PSAI29BenchmarkGate $fresh.Observation $planRow[0]
+    Assert-PSAI30ExtendedContext $fresh.Observation $planRow[0]
+}
+
 function Show-PSOpenCodeNativeControlsReview($Project,$Entry,[switch]$StatusReview,[switch]$CodingReview,$HandoffPlan=$null){
     try{
         if($CodingReview -and -not $StatusReview){throw '7B native review requires synthetic status mode.'}
-        if($HandoffPlan -and (-not $CodingReview -or -not $StatusReview)){throw 'Handoff requires 7B isolated status review.'}
+        if($HandoffPlan -and (-not $CodingReview -or -not $StatusReview)){throw 'Handoff requires isolated status review.'}
         if($HandoffPlan){
             Assert-PSAI33HandoffOriginals $HandoffPlan.Rows
             if((Get-PSAI33ContextText $HandoffPlan.Rows) -cne $HandoffPlan.Text){throw 'Handoff context changed.'}
         }
         $chosenModel=Get-PSAI31SyntheticModel -CodingReview:$CodingReview
+        $handoffChoice=$null
         $d=Confirm-PSAI48LaunchPrerequisites $Project -RequireOpenCode -RequireNode
         if(-not $d){return}
         $dependencyBase=Get-PS42TuiDependencyBase ([string]$d.DevToolsRoot)
@@ -3101,8 +3151,16 @@ function Show-PSOpenCodeNativeControlsReview($Project,$Entry,[switch]$StatusRevi
         $dependencies=$choices[$n-1].FullName
         $depReceipt=Assert-PSNativeTuiDependencies $dependencies
         if($StatusReview){
-            $d=Confirm-PSAI48LaunchPrerequisites $Project -RequireOpenCode -RequireLocal -RequireNode -Model $chosenModel
-            if(-not $d){return}
+            if($HandoffPlan){
+                $d=Confirm-PSAI48LaunchPrerequisites $Project -RequireOpenCode -RequireLocal -RequireNode
+                if(-not $d){return}
+                $handoffChoice=Select-PSAI51HandoffModel $Project $d
+                if(-not $handoffChoice){return}
+                $chosenModel=$handoffChoice.Model
+            }else{
+                $d=Confirm-PSAI48LaunchPrerequisites $Project -RequireOpenCode -RequireLocal -RequireNode -Model $chosenModel
+                if(-not $d){return}
+            }
             $null=Assert-PSNativeTuiDependencies $dependencies
         }
         $exe=$d.OpenCode
@@ -3113,7 +3171,7 @@ function Show-PSOpenCodeNativeControlsReview($Project,$Entry,[switch]$StatusRevi
         $data=Get-ProjectShellAIDataRoot
         $root=Join-Path $data ('AI\NativeTuiReviews\'+$key+'\'+[guid]::NewGuid().ToString('N'))
         $workspace=if($StatusReview){Join-Path $root 'EmptyWorkspace'}else{$projectRoot}
-        if($StatusReview){Assert-PSOpenCodeSyntheticResources $exe $projectRoot $root $d $chosenModel;if($CodingReview){Assert-PSAI31CodeAssistGate $Project $d}}else{Assert-PSOpenCodeInterfaceResources $exe $projectRoot $root}
+        if($StatusReview){Assert-PSOpenCodeSyntheticResources $exe $projectRoot $root $d $chosenModel -HandoffReview:([bool]$HandoffPlan);if($HandoffPlan){Assert-PSAI51HandoffGate $Project $d $handoffChoice}elseif($CodingReview){Assert-PSAI31CodeAssistGate $Project $d}}else{Assert-PSOpenCodeInterfaceResources $exe $projectRoot $root}
         if($HandoffPlan){Write-Host 'OPENCODE | REVIEWED LOCAL CODING HANDOFF'}elseif($CodingReview){Write-Host 'OPENCODE | NATIVE 7B CODE ASSIST REVIEW'}elseif($StatusReview){Write-Host 'OPENCODE | NATIVE STATUS / LOCAL RESPONSE REVIEW'}else{Write-Host 'OPENCODE | NATIVE PROJECTSHELL CONTROLS REVIEW'}
         Write-Host ('Project: '+$Project.Name+' | '+$key)
         Write-Host ('Working directory: '+$workspace)
@@ -3123,13 +3181,13 @@ function Show-PSOpenCodeNativeControlsReview($Project,$Entry,[switch]$StatusRevi
         if($StatusReview){
             if($HandoffPlan){Write-Host 'Selected file excerpts will be copied into one reviewed context document in an isolated workspace. Only reviewed excerpts; all model tools denied. No original project edits or cloud provider. Child configuration is not an OS sandbox.'}
             else{Write-Host ('One synthetic local Ollama '+$chosenModel+' response in an empty workspace; all model tools denied. No real project data, downloads or project edits. Child configuration is not an OS sandbox.')}
-            if($HandoffPlan){Write-Host 'The approved context and optional question will prefill the fresh OpenCode draft. Wait for the insertion notice, inspect the ENTIRE draft, then submit yourself. If empty, click Attach files (/ps-attach) once. No automatic submission or execution.'}elseif($CodingReview){Write-Host 'Submit only: What does sum(n * 2 for n in [-3, 2, 3] if n > 0) return? Reply with the number only. Wait for Ready, then click Return to ProjectShell or Other projects.'}else{Write-Host 'Submit only: Reply with exactly PROJECTSHELL_OK. Wait for the response and Ready, then click Return to ProjectShell.'}
+            if($HandoffPlan){Write-Host ('Selected model: '+$chosenModel+' | '+$handoffChoice.Quality);Write-Host 'The approved context and optional question will prefill the fresh OpenCode draft. Wait for the insertion notice, inspect the ENTIRE draft, then submit yourself. If empty, click Attach files (/ps-attach) once. No automatic submission or execution.'}elseif($CodingReview){Write-Host 'Submit only: What does sum(n * 2 for n in [-3, 2, 3] if n > 0) return? Reply with the number only. Wait for Ready, then click Return to ProjectShell or Other projects.'}else{Write-Host 'Submit only: Reply with exactly PROJECTSHELL_OK. Wait for the response and Ready, then click Return to ProjectShell.'}
         }else{Write-Host 'Interface-only, no inference. Only the reviewed local TUI extension will be enabled. The host may reconcile its matching plugin package inside the dedicated dependency environment; npm is configured offline with the already approved cache. No global install or project configuration changes.'}
         Write-Host 'Only the reviewed local TUI extension is enabled. Dedicated npm cache is offline; no global installation.'
         Write-Host 'Footer: Return to ProjectShell, Attach files, Memory, Other projects. Memory shows a launch-time status snapshot; its manager closes OpenCode cleanly to refresh permissions. /ps-memory also opens the status panel.'
         $approval=if($HandoffPlan){'OPEN CODING HANDOFF'}elseif($CodingReview){'TEST NATIVE 7B'}elseif($StatusReview){'TEST NATIVE STATUS'}else{'TEST NATIVE CONTROLS'}
         if((Read-Host ('Type '+$approval+' to approve this private extension review')) -cne $approval){return}
-        if($StatusReview){Assert-PSOpenCodeSyntheticResources $exe $projectRoot $root $d $chosenModel;if($CodingReview){Assert-PSAI31CodeAssistGate $Project $d}}
+        if($StatusReview){Assert-PSOpenCodeSyntheticResources $exe $projectRoot $root $d $chosenModel -HandoffReview:([bool]$HandoffPlan);if($HandoffPlan){Assert-PSAI51HandoffGate $Project $d $handoffChoice}elseif($CodingReview){Assert-PSAI31CodeAssistGate $Project $d}}
         if(Test-Path -LiteralPath $root){throw 'Fresh native review folder already exists.'}
         $layout=[ordered]@{Root=$root}
         foreach($name in @('Data','Config','Cache','State','Home','Temp','AppData','LocalAppData')){
@@ -3174,7 +3232,7 @@ function Show-PSOpenCodeNativeControlsReview($Project,$Entry,[switch]$StatusRevi
         foreach($k in $npmEnvironment.Keys){$probeChild[$k]=$npmEnvironment[$k]}
         $digest=Get-PSReviewedFileSHA256 $exe
         foreach($cmd in @('--version','debug config','debug agent plan','debug agent build')){
-            if($StatusReview){Assert-PSOpenCodeSyntheticResources $exe $projectRoot $root $d $chosenModel;if($CodingReview){Assert-PSAI31CodeAssistGate $Project $d}}else{Assert-PSOpenCodeInterfaceResources $exe $projectRoot $root}
+            if($StatusReview){Assert-PSOpenCodeSyntheticResources $exe $projectRoot $root $d $chosenModel -HandoffReview:([bool]$HandoffPlan);if($HandoffPlan){Assert-PSAI51HandoffGate $Project $d $handoffChoice}elseif($CodingReview){Assert-PSAI31CodeAssistGate $Project $d}}else{Assert-PSOpenCodeInterfaceResources $exe $projectRoot $root}
             Write-Host ('Checking '+$cmd+' in selected review workspace...')
             $result=Invoke-ProjectShellOpenCodeProbeCommand $exe $cmd $workspace $probeChild 90
             if($result.State -cne 'OK'){throw ('Interface probe stopped: '+$cmd+' '+$result.State)}
@@ -3198,10 +3256,10 @@ function Show-PSOpenCodeNativeControlsReview($Project,$Entry,[switch]$StatusRevi
                 }
             }
         }
-        if($StatusReview){Assert-PSOpenCodeSyntheticResources $exe $projectRoot $root $d $chosenModel;if($CodingReview){Assert-PSAI31CodeAssistGate $Project $d}}else{Assert-PSOpenCodeInterfaceResources $exe $projectRoot $root}
+        if($StatusReview){Assert-PSOpenCodeSyntheticResources $exe $projectRoot $root $d $chosenModel -HandoffReview:([bool]$HandoffPlan);if($HandoffPlan){Assert-PSAI51HandoffGate $Project $d $handoffChoice}elseif($CodingReview){Assert-PSAI31CodeAssistGate $Project $d}}else{Assert-PSOpenCodeInterfaceResources $exe $projectRoot $root}
         if((Get-PSReviewedFileSHA256 $exe) -cne $digest){throw 'Executable changed during checks.'}
         $plan=[pscustomobject]@{Mode='New';Model=$profile.Model;Arguments=@('--model',('ollama/'+$profile.Model));WorkingDirectory=$workspace;Executable=$exe;Runtime=[pscustomobject]$layout;Config=$config;ChildEnvironment=$child}
-        $si=New-PSOpenCodeInteractiveStartInfo $plan -SyntheticOnly:$StatusReview -CodingReview:$CodingReview
+        $si=New-PSOpenCodeInteractiveStartInfo $plan -SyntheticOnly:$StatusReview -CodingReview:$CodingReview -HandoffModel $(if($HandoffPlan){$chosenModel}else{''})
         if($StatusReview){Write-Host 'PASS: exact version, local provider, empty workspace, automatic compaction Off, and agent deny policy.'}
         else{Write-Host 'PASS: exact version, isolated disabled provider, and agent deny policy.'}
         $null=Assert-PSNativeTuiDependencies $dependencies
@@ -3229,7 +3287,7 @@ function Show-PSOpenCodeNativeControlsReview($Project,$Entry,[switch]$StatusRevi
         $si.EnvironmentVariables['npm_config_fund']='false'
         $si.EnvironmentVariables['npm_config_update_notifier']='false'
         if($StatusReview){
-            Assert-PSOpenCodeSyntheticResources $exe $projectRoot $root $d $chosenModel;if($CodingReview){Assert-PSAI31CodeAssistGate $Project $d}
+            Assert-PSOpenCodeSyntheticResources $exe $projectRoot $root $d $chosenModel -HandoffReview:([bool]$HandoffPlan);if($HandoffPlan){Assert-PSAI51HandoffGate $Project $d $handoffChoice}elseif($CodingReview){Assert-PSAI31CodeAssistGate $Project $d}
             if(@(Get-ChildItem -LiteralPath $workspace -Force -ErrorAction Stop).Count){throw 'Synthetic workspace is not empty.'}
             Write-Host 'Opening local response status review. Submit the single displayed prompt; wait for Ready.'
         }else{Write-Host 'Opening native control review. No prompts or model calls.'}
@@ -3244,7 +3302,7 @@ function Show-PSOpenCodeNativeControlsReview($Project,$Entry,[switch]$StatusRevi
             $stream=[IO.File]::Open($handoffPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
             try{$stream.Write($bytes,0,$bytes.Length)}finally{$stream.Dispose()}
             $handoffHash=Get-PSReviewedFileSHA256 $handoffPath
-            $manifest=[ordered]@{Schema=1;HostKey=$key;Model=$chosenModel;ContextSHA256=$handoffHash;References=@($HandoffPlan.Rows|Select-Object Role,Root,Relative,Hash,First,Last);Mode='ReadOnlyProposal';Utc=[DateTime]::UtcNow.ToString('o')}
+            $manifest=[ordered]@{Schema=1;HostKey=$key;Model=$chosenModel;ModelDigest=$handoffChoice.Digest;ReviewQuality=$handoffChoice.Quality;ContextSHA256=$handoffHash;References=@($HandoffPlan.Rows|Select-Object Role,Root,Relative,Hash,First,Last);Mode='ReadOnlyProposal';Utc=[DateTime]::UtcNow.ToString('o')}
             [IO.File]::WriteAllText((Join-Path $root 'handoff-receipt.json'),($manifest|ConvertTo-Json -Depth 7),$utf8)
             $options['contextHash']=$handoffHash
             $options['contextCount']=@($HandoffPlan.Rows).Count
@@ -3277,6 +3335,10 @@ function Show-PSOpenCodeNativeControlsReview($Project,$Entry,[switch]$StatusRevi
                 return
             }
             if($StatusReview){
+                $postHandler=Get-PSAI48HandlerState $d
+                if($postHandler.State -cne 'READY'){
+                    throw ('Handler unavailable after interface exit: '+$postHandler.Reason+'. No inference success inferred. Review the separate handler stdout/stderr logs; relaunch only with explicit approval.')
+                }
                 if($HandoffPlan){
                     $entries=@(Get-ChildItem -LiteralPath $workspace -Force -ErrorAction Stop)
                     if($entries.Count -ne 1 -or $entries[0].FullName -ine $handoffPath -or $entries[0].Attributes -band [IO.FileAttributes]::ReparsePoint -or (Get-PSReviewedFileSHA256 $handoffPath) -cne $handoffHash){throw 'Staged handoff context changed.'}
@@ -3779,6 +3841,72 @@ function Show-PSAI29SetupCenter($Project){
         }catch{Write-Warning ('AI setup stopped: '+$_.Exception.Message);if((Read-Host 'Press Enter to retry, or 0 to return') -eq '0'){return}}
     }
 }
+# A50: the handler owns a separate hidden launcher and log streams. The
+# launcher is fixed code passed as EncodedCommand, not operator-generated code.
+function Get-PSAI50HandlerBootstrap {
+@'
+$ErrorActionPreference='Stop'
+$run=$env:PS_A20B_RUN
+$exe=$env:PS_A20B_EXE
+$child=$null
+try{
+    if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -cne $env:PS_A50_EXE_SHA256){throw 'Reviewed handler executable changed.'}
+    foreach($name in @('stdout.log','stderr.log','handler-start.json','handler-start.tmp','handler-exit.json','launcher-error.txt')){
+        if(Test-Path -LiteralPath (Join-Path $run $name)){throw 'Handler output collision.'}
+    }
+    $child=Start-Process -FilePath $exe -ArgumentList 'serve' -WorkingDirectory $run -RedirectStandardOutput (Join-Path $run 'stdout.log') -RedirectStandardError (Join-Path $run 'stderr.log') -WindowStyle Hidden -PassThru -ErrorAction Stop
+    if(-not $child){throw 'Ollama process not returned.'}
+    $record=[ordered]@{Schema=1;LauncherPid=$PID;HandlerPid=$child.Id;StartUtcTicks=$child.StartTime.ToUniversalTime().Ticks}
+    $utf8=New-Object Text.UTF8Encoding($false)
+    [IO.File]::WriteAllText((Join-Path $run 'handler-start.tmp'),($record|ConvertTo-Json -Compress),$utf8)
+    [IO.File]::Move((Join-Path $run 'handler-start.tmp'),(Join-Path $run 'handler-start.json'))
+    # Keep the redirected streams alive for as long as the actual server runs.
+    $child.WaitForExit()
+    $code=$child.ExitCode
+    [IO.File]::WriteAllText((Join-Path $run 'handler-exit.json'),([ordered]@{Schema=1;HandlerPid=$child.Id;ExitCode=$code;Utc=[DateTime]::UtcNow.ToString('o')}|ConvertTo-Json -Compress),$utf8)
+    exit $code
+}catch{
+    try{
+        $errorPath=Join-Path $run 'launcher-error.txt'
+        if(-not(Test-Path -LiteralPath $errorPath)){
+            [IO.File]::WriteAllText($errorPath,$_.Exception.Message)
+        }
+    }catch{}
+    # Do not kill a child or auto-start another on an uncertain launch.
+    exit 1
+}finally{if($child){$child.Dispose()}}
+'@
+}
+function New-PSAI50HandlerLauncher([string]$Run,[string]$Executable,[string]$Digest,$Environment){
+    $ps=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    if(-not(Test-Path -LiteralPath $ps -PathType Leaf)){throw 'Windows PowerShell launcher missing.'}
+    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((Get-PSAI50HandlerBootstrap)))
+    $si=New-Object Diagnostics.ProcessStartInfo
+    $si.FileName=$ps
+    $si.Arguments='-NoLogo -NoProfile -NonInteractive -EncodedCommand '+$encoded
+    $si.WorkingDirectory=$Run;$si.UseShellExecute=$false;$si.CreateNoWindow=$true
+    $si.EnvironmentVariables.Clear()
+    foreach($k in $Environment.Keys){$si.EnvironmentVariables[$k]=[string]$Environment[$k]}
+    $si.EnvironmentVariables['PS_A20B_RUN']=$Run
+    $si.EnvironmentVariables['PS_A20B_EXE']=$Executable
+    $si.EnvironmentVariables['PS_A50_EXE_SHA256']=$Digest
+    return $si
+}
+function Get-PSAI50StartedHandler([string]$Run,[int]$LauncherPid,[string]$Executable){
+    $receipt=Join-Path $Run 'handler-start.json'
+    if(-not(Test-Path -LiteralPath $receipt -PathType Leaf)){return}
+    Assert-ProjectShellAIPathChain $receipt
+    if((Get-Item -LiteralPath $receipt -ErrorAction Stop).Length -gt 2048){throw 'Handler launch receipt oversized.'}
+    $row=Get-Content -LiteralPath $receipt -Raw -Encoding UTF8 -ErrorAction Stop|ConvertFrom-Json -ErrorAction Stop
+    $id=0;$ticks=0L
+    if($row.Schema -ne 1 -or [int]$row.LauncherPid -ne $LauncherPid -or -not [int]::TryParse([string]$row.HandlerPid,[ref]$id) -or $id -le 0 -or -not [long]::TryParse([string]$row.StartUtcTicks,[ref]$ticks) -or $ticks -le 0){throw 'Invalid handler launch receipt.'}
+    $owner=Get-CimInstance Win32_Process -Filter ('ProcessId = '+$id) -ErrorAction Stop
+    if(-not $owner -or [int]$owner.ParentProcessId -ne $LauncherPid -or $owner.ExecutablePath -ine $Executable){throw 'Handler is not the reviewed launcher child.'}
+    $p=Get-Process -Id $id -ErrorAction Stop
+    if($p.Path -ine $Executable -or $p.StartTime.ToUniversalTime().Ticks -ne $ticks){$p.Dispose();throw 'Handler identity changed.'}
+    return $p
+}
+
 function Show-PSAI29ConnectHandler($Discovery){
     if(-not $Discovery.Ollama){Write-Host 'Ollama not detected. Link an existing executable or use the missing dependency installer.';return}
     $exe=Resolve-PSAI29LocalPath $Discovery.Ollama 'Ollama'
@@ -3803,7 +3931,7 @@ function Show-PSAI29ConnectHandler($Discovery){
     Write-Host ('Executable: '+$exe+' | SHA256 '+$digest)
     Write-Host ('Local-only listener 127.0.0.1:11434; model folder: '+$models)
     Write-Host ('Dedicated child runtime: '+$run)
-    Write-Host 'Starts one Ollama serve process using a private environment, disables cloud via OLLAMA_NO_CLOUD=1, requests one loaded model and one concurrent request. No download, inference, service registration or global PATH change. The process may remain running and emit console logs. No OS network/filesystem sandbox.'
+    Write-Host 'Starts one Ollama serve process using a private environment, disables cloud via OLLAMA_NO_CLOUD=1, requests one loaded model and one concurrent request. No download, inference, service registration or global PATH change. The process may remain running. Its stdout and stderr are saved in the separate handler folder, never mixed into OpenCode. No OS network/filesystem sandbox.'
     if((Read-Host 'Type START LOCAL HANDLER to approve') -cne 'START LOCAL HANDLER'){return}
     if((Get-PSReviewedFileSHA256 $exe) -cne $digest){throw 'Executable changed.'}
     if(@(Get-NetTCPConnection -State Listen -ErrorAction Stop|Where-Object LocalPort -eq 11434).Count -or @(Get-CimInstance Win32_Process -ErrorAction Stop|Where-Object {$_.Name -match '^(ollama.*|llama-server|opencode.*)\.exe$'}).Count){throw 'Existing engine or listener appeared.'}
@@ -3816,17 +3944,23 @@ function Show-PSAI29ConnectHandler($Discovery){
         Assert-PSOpenCodeManagedStoragePath $path
         $null=[IO.Directory]::CreateDirectory($path)
     }
-    $si=New-Object Diagnostics.ProcessStartInfo
-    $si.FileName=$exe;$si.Arguments='serve';$si.WorkingDirectory=$run;$si.UseShellExecute=$false;$si.CreateNoWindow=$false
-    $si.EnvironmentVariables.Clear();foreach($k in $envs.Keys){$si.EnvironmentVariables[$k]=[string]$envs[$k]}
-    $p=$null
+    $si=New-PSAI50HandlerLauncher $run $exe $digest $envs
+    $launcher=$null;$p=$null
+    Write-Host ('Saved to folder: '+$run)
+    Write-Host 'Separate handler logs: stdout.log | stderr.log'
     try{
-        $p=[Diagnostics.Process]::Start($si)
-        if(-not $p){throw 'Local handler process could not start.'}
-        Write-Host ('Started process ID: '+$p.Id)
-        for($i=0;$i -lt 15;$i++){
+        $launcher=[Diagnostics.Process]::Start($si)
+        if(-not $launcher){throw 'Local handler launcher could not start.'}
+        Write-Host ('Hidden launcher process ID: '+$launcher.Id)
+        for($i=0;$i -lt 30;$i++){
             Start-Sleep -Seconds 2
-            if($p.HasExited){throw ('Handler exited with '+$p.ExitCode)}
+            if($launcher.HasExited){throw ('Handler launcher exited with '+$launcher.ExitCode+'; inspect stderr.log and launcher-error.txt at '+$run)}
+            if(-not $p){
+                $p=Get-PSAI50StartedHandler $run $launcher.Id $exe
+                if(-not $p){continue}
+                Write-Host ('Started handler process ID: '+$p.Id)
+            }
+            if($p.HasExited){throw ('Handler exited with '+$p.ExitCode+'; inspect stderr.log at '+$run)}
             try{
                 Assert-PSOpenCodeInteractiveListener $Discovery
                 $owner=@(Get-NetTCPConnection -LocalPort 11434 -State Listen -ErrorAction Stop|Select-Object -ExpandProperty OwningProcess -Unique)
@@ -3839,7 +3973,7 @@ function Show-PSAI29ConnectHandler($Discovery){
             }catch{}
         }
         Write-Warning 'Handler health not confirmed; no automatic retry or termination. Check the reported process and port before another start.'
-    }finally{if($p){$p.Dispose()}}
+    }finally{if($p){$p.Dispose()};if($launcher){$launcher.Dispose()}}
 }
 
 function Show-PSAI29VersionReview($Project,$Discovery){
@@ -4642,18 +4776,107 @@ function New-PSAI35Candidate($Plan,$Scope,[string]$RunRoot,[string]$Confirmation
     [IO.File]::WriteAllText((Join-Path $absolute 'patch-review.json'),($receipt|ConvertTo-Json -Depth 7),[Text.UTF8Encoding]::new($false))
     return $run
 }
+# A52: request one structured source repair and transfer its exact, validated
+# text directly to the existing private-copy review. Model tools remain off.
+function New-PSAI52ProposalBody($Row,[string]$Model,[string]$Task,[int]$MaxTokens){
+    if($Row.Role -cne 'Project source' -or $Model -cnotin @(Get-PSOpenCodeLocalModelCatalog|ForEach-Object Model) -or $MaxTokens -notin @(512,1024)){throw 'Invalid proposal target, model or output limit.'}
+    if([string]::IsNullOrWhiteSpace($Task) -or [Text.Encoding]::UTF8.GetByteCount($Task) -gt 300){throw 'Operator task must be 1-300 UTF-8 bytes.'}
+    $context=Get-PSAI33ContextText @($Row)
+    $question='Propose edits for this target excerpt only. Return only a JSON array of 1-8 objects with exactly old and new string keys. Each old must copy an exact unique substring of the excerpt. No markdown, explanations, commands or new files. Task: '+$Task
+    $draft=Get-PSAI38Draft $context $question
+    $schema=[ordered]@{type='array';minItems=1;maxItems=8;items=[ordered]@{type='object';properties=[ordered]@{old=@{type='string'};new=@{type='string'}};required=@('old','new');additionalProperties=$false}}
+    $body=[ordered]@{model=$Model;prompt=$draft;format=$schema;stream=$false;keep_alive=0;options=[ordered]@{num_ctx=4096;num_predict=$MaxTokens;temperature=0}}
+    if($Model -cmatch '^qwen3:'){$body['think']=$false}
+    return $body
+}
+function ConvertTo-PSAI52BoundProposal($Reply,$Row,[string]$Model,[int]$MaxTokens){
+    if(-not $Reply -or $Reply.model -cne $Model -or $Reply.done -isnot [bool] -or -not $Reply.done -or $Reply.done_reason -cne 'stop' -or $Reply.response -isnot [string]){throw 'No complete exact-model proposal; nothing will be staged.'}
+    if($Reply.eval_count -isnot [int] -and $Reply.eval_count -isnot [long]){throw 'Missing output token evidence.'}
+    if($Reply.eval_count -lt 1 -or $Reply.eval_count -gt $MaxTokens -or ($Reply.thinking -and -not [string]::IsNullOrWhiteSpace([string]$Reply.thinking))){throw 'Unverified output limit or unexpected reasoning; proposal held.'}
+    $raw=$Reply.response
+    $edits=@(ConvertTo-PSAI35Proposal $raw)
+    # Validate anchors against the exact approved excerpt, not merely the full
+    # original file. The existing patch planner additionally checks global
+    # uniqueness, overlaps, original hashes, newline style and credentials.
+    $null=Get-PSAI35EditedText ([string]$Row.Excerpt) $edits
+    return [pscustomobject]@{Json=$raw;Target=$Row.Relative;OriginalHash=$Row.Hash;Model=$Model}
+}
+function Show-PSAI52GenerateProposal($Project,[string]$Base,[string]$Relative){
+    Write-Host 'LOCAL AI PROPOSAL | One target excerpt; no edits or commands yet'
+    $row=Read-PSAI33Excerpt $Base $Relative 'Project source' 1700
+    if(-not $row){return}
+    $task=(Read-Host 'Describe one small source change (blank cancels)').Trim()
+    if(-not $task){return}
+    if([Text.Encoding]::UTF8.GetByteCount($task) -gt 300 -or $task -match '[\x00-\x1F\x7F]'){throw 'Task text exceeds the reviewed bound.'}
+    $max=switch((Read-Host 'Output limit: 1. 512 tokens  2. 1024 tokens  0. Cancel').Trim()){'1'{512}'2'{1024}default{0}}
+    if(-not $max){return}
+    $d=Confirm-PSAI48LaunchPrerequisites $Project -RequireLocal
+    if(-not $d){return}
+    $choice=Select-PSAI51HandoffModel $Project $d
+    if(-not $choice){return}
+    $body=New-PSAI52ProposalBody $row $choice.Model $task $max
+    Assert-PSAI51HandoffGate $Project $d $choice
+    Assert-PSAI33HandoffOriginals @($row)
+    Write-Host ('Model: '+$choice.Model+' | '+$choice.Quality+' | SHA-256 '+$choice.Digest)
+    Write-Host ('Original SHA-256: '+$row.Hash)
+    Write-Host ('Existing server store: '+$d.Models)
+    Write-Host '=== Exact local request ===';Write-Host $body.prompt;Write-Host '=== End request ==='
+    Write-Host 'One local structured response, ending with an unload request. Generated code is not executed or written to the original. All old anchors must exactly match the selected excerpt.'
+    if((Read-Host 'Confirm the server store and type GENERATE LOCAL PROPOSAL (Enter cancels)') -cne 'GENERATE LOCAL PROPOSAL'){return}
+    Assert-PSAI51HandoffGate $Project $d $choice
+    Assert-PSAI33HandoffOriginals @($row)
+    Write-PSAI41Tracking 'direct_started' 1
+    try{
+        # Tracking can start a logger; recheck the exact selection before inference.
+        Assert-PSAI51HandoffGate $Project $d $choice
+        Assert-PSAI33HandoffOriginals @($row)
+        Write-Host 'Working | one local proposal request (up to five minutes; do not resend).'
+        $clock=[Diagnostics.Stopwatch]::StartNew()
+        $reply=Invoke-ProjectShellAILocalRequest '/api/generate' $body 300
+        $clock.Stop()
+        $idle=$false
+        for($i=0;$i -lt 10;$i++){
+            Assert-PSOpenCodeInteractiveListener $d
+            $live=Invoke-ProjectShellAILocalRequest '/api/ps'
+            if($null -eq $live.PSObject.Properties['models']){throw 'Missing running-model inventory.'}
+            if(-not @($live.models|Where-Object {$null -ne $_}).Count){$idle=$true;break}
+            Start-Sleep -Seconds 2
+        }
+        if(-not $idle){throw 'Model unload not verified. No proposal staged.'}
+        $after=Get-PSAI29Observation
+        if(-not $after.Connected -or $after.Discovery.Ollama -ine $d.Ollama -or $after.Discovery.Models -ine $d.Models -or @($after.Inventory|Where-Object {$_.Model -ceq $choice.Model -and $_.Digest -ceq $choice.Digest -and $_.LocalEvidence}).Count -ne 1){throw 'Final exact local model identity not verified.'}
+        Assert-PSAI33HandoffOriginals @($row)
+        $proposal=ConvertTo-PSAI52BoundProposal $reply $row $choice.Model $max
+        Write-Host ('Ready | validated exact proposed anchors | '+[math]::Round($clock.Elapsed.TotalSeconds,2)+' s')
+        Write-Host 'The proposal is untrusted. Review the OLD/NEW output next; no clipboard step or automatic execution.'
+        Write-PSAI41Tracking 'direct_completed' ([int]$reply.eval_count)
+        return $proposal
+    }catch{Write-PSAI41Tracking 'direct_incomplete' 0;Write-Warning ('Local proposal held: '+$_.Exception.Message);return}
+}
+
 function Show-PSAI35PatchReview($Project){
     Write-Host 'AI PROPOSAL REVIEW | Copy-only, one target file'
-    Write-Host 'Paste a reviewed proposal as a JSON array of exact old/new strings. No original source writes, install, shell eval or automatic execution.'
+    Write-Host 'Paste an existing JSON proposal or request one from a local model. No original source writes, install, shell eval or automatic execution.'
     $base=Resolve-PSDevelopmentRoot $Project.Path
     Assert-PSOpenCodeManagedStoragePath $base
     Assert-PSDevelopmentReadStorage @($base)
     $rel=(Read-Host 'Relative target file (blank cancels)').Trim().Replace('/','\')
     if(-not $rel){return}
-    $raw=Read-Host 'JSON edits, e.g. [{"old":"exact old text","new":"exact replacement"}] (blank cancels)'
-    if(-not $raw){return}
+    Write-Host '1. Paste existing JSON proposal  2. Generate from local AI  0. Cancel'
+    $route=(Read-Host 'Proposal source (Enter = paste)').Trim()
+    $generated=$null
+    if($route -ceq '2'){
+        $generated=Show-PSAI52GenerateProposal $Project $base $rel
+        if(-not $generated){return}
+        if($generated.Target -cne $rel){throw 'Generated proposal target differs.'}
+        $raw=$generated.Json
+    }elseif(-not $route -or $route -ceq '1'){
+        $raw=Read-Host 'JSON edits, e.g. [{"old":"exact old text","new":"exact replacement"}] (blank cancels)'
+        if(-not $raw){return}
+    }else{return}
     $edits=@(ConvertTo-PSAI35Proposal $raw)
     $plan=New-PSAI35PatchPlan $base $rel $edits
+    if($generated -and $generated.OriginalHash -cne $plan.Hash){throw 'Generated proposal original changed; review again.'}
     Write-Host ('Target: '+$plan.Relative+' | original SHA-256: '+$plan.Hash)
     foreach($r in $plan.Ranges){Write-Host '--- OLD ---';Write-Host $r.Old;Write-Host '+++ NEW +++';Write-Host $r.New}
     Write-Host ('Proposed SHA-256: '+$plan.PatchedHash)

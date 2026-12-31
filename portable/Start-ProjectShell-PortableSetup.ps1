@@ -53,7 +53,7 @@ try{
         @{Name='ProjectShell.Catalogue.ps1';SHA='f55f3aa44740289c28864454212d834271278ae59f945cbb6dda0265a3efabc4'}
         @{Name='ProjectShell.Development.ps1';SHA='d1ba72adb9abe7e15f357316d71a9bf8ed3c4247632df486f05814091ffcfb10'}
         @{Name='ProjectShell.Migration.ps1';SHA='eeb10d824276ca10b4cccf8676d3a5f0bc0bc5f431718539fc32b21942aed9cb'}
-        @{Name='ProjectShell.OpenCode.ps1';SHA='2981df40728ef24156c64c392eb921b3a00b671984503a0991560b87a8286ba8'}
+        @{Name='ProjectShell.OpenCode.ps1';SHA='0eb5f60475471dceed7c0907498a06308f557516f37c274914de9adb9714d59e'}
         @{Name='ProjectShell.Projects.ps1';SHA='15b65307e5f2e9a90eb014d853a64a8d932a8f596ab4baadb5e45bd75b1f3cee'}
         @{Name='ProjectShell.Workspaces.ps1';SHA='1bcc2a1b6bc9f06e0a5020914ebc819ab245759d486f7c05b3e64bcd7a6faf83'}
         @{Name='ProjectShell.ps1';SHA='6f55e8214da6418f68ff5b0913d18abd1ec7f85ead8d289a8ee6e59f3185c16d'}
