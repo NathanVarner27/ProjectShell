@@ -334,12 +334,15 @@ function Resolve-ProjectShellReceiptBackup($Record,[string]$Backup) {
     if (-not $Backup) { return '' }
     $folder = [IO.Path]::GetFullPath([string]$Record.Folder)
     $id = [string]$Record.Receipt.Id
-    if ($id -notmatch '^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}$' -or
-        $folder -ine (Join-Path $script:NameMigrationRoot $id)) { throw 'Invalid migration receipt directory.' }
+    if ($id -notmatch '^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}$') { throw 'Invalid migration receipt directory.' }
+    # Normalize both sides: Windows can expose the same existing directory
+    # through an 8.3 alias (e.g. RUNNER~1) or its expanded long path.
+    $expectedFolder = [IO.Path]::GetFullPath((Join-Path $script:NameMigrationRoot $id))
+    if ($folder -ine $expectedFolder) { throw 'Invalid migration receipt directory.' }
     $name = [IO.Path]::GetFileName($Backup)
     if ($name -notmatch '^shortcut-[0-9a-f]{32}\.lnk$') { throw 'Invalid migration backup filename.' }
-    $local = Join-Path $folder $name
-    $legacy = Join-Path (Join-Path (Join-Path $env:LOCALAPPDATA 'ProjectShell') 'name-migrations') (Join-Path $id $name)
+    $local = [IO.Path]::GetFullPath((Join-Path $folder $name))
+    $legacy = [IO.Path]::GetFullPath((Join-Path (Join-Path (Join-Path $env:LOCALAPPDATA 'ProjectShell') 'name-migrations') (Join-Path $id $name)))
     $original = [IO.Path]::GetFullPath($Backup)
     if ($original -ine $local -and $original -ine $legacy) { throw 'Migration backup is outside the expected receipt directory.' }
     if (-not (Test-Path -LiteralPath $local -PathType Leaf)) { throw ('Missing migration backup: ' + $name) }

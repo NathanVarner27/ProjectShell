@@ -118,6 +118,29 @@ try {
     $badRollback = $false
     try { Undo-ProjectNameTransition $latest 'ROLLBACK wrong' } catch { $badRollback = $true }
     Assert $badRollback 'Rollback requires exact receipt confirmation'
+    # Validate the actual resolver before rollback and retain refusal coverage.
+    $backup = [string](@($latest.Receipt.OldLinks | Where-Object { $_.Backup })[0].Backup)
+    $canonical = [IO.Path]::GetFullPath($backup)
+    Assert ((Resolve-ProjectShellReceiptBackup $latest $backup) -ieq $canonical) 'Canonical local receipt backup resolves'
+    $legacy = Join-Path (Join-Path (Join-Path $env:LOCALAPPDATA 'ProjectShell') 'name-migrations') (Join-Path $receipt.Id ([IO.Path]::GetFileName($backup)))
+    Assert ((Resolve-ProjectShellReceiptBackup $latest $legacy) -ieq $canonical) 'Exact legacy backup path rebases to local receipt'
+    $previousRoot = $script:NameMigrationRoot
+    try {
+        $script:NameMigrationRoot = $previousRoot + '\.'
+        Assert ((Resolve-ProjectShellReceiptBackup $latest $backup) -ieq $canonical) 'Equivalent receipt root spelling resolves'
+    } finally { $script:NameMigrationRoot = $previousRoot }
+    $foreign = Join-Path $temp ([IO.Path]::GetFileName($backup))
+    $refused = $false
+    try { $null = Resolve-ProjectShellReceiptBackup $latest $foreign } catch { $refused = $true }
+    Assert $refused 'Unrelated backup path remains refused'
+    $wrongRecord = [pscustomobject]@{ Folder=$temp; Receipt=$latest.Receipt }
+    $refused = $false
+    try { $null = Resolve-ProjectShellReceiptBackup $wrongRecord $backup } catch { $refused = $true }
+    Assert $refused 'Unrelated receipt directory remains refused'
+    $invalidFilename = Join-Path $latest.Folder 'other.lnk'
+    $refused = $false
+    try { $null = Resolve-ProjectShellReceiptBackup $latest $invalidFilename } catch { $refused = $true }
+    Assert $refused 'Wrong backup filename remains refused'
     Undo-ProjectNameTransition $latest ('ROLLBACK ' + $receipt.Id)
     Assert ((Get-ProjectNameTransitionHash $script:StorePath) -eq $beforeProfile) 'Rollback restores original profiles byte-for-byte'
     Assert ((Get-ProjectNameTransitionHash $script:WorkspaceStorePath) -eq $beforeWorkspace) 'Rollback restores original workspaces byte-for-byte'

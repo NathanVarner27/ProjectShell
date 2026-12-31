@@ -63,7 +63,19 @@ def run_fixtures():
 def main():
     global ROOT,APP
     if os.name!='nt':raise RuntimeError('Windows-only synthetic source suite')
-    with tempfile.TemporaryDirectory(prefix='ProjectShell-LocalAI-Fixture-') as parent:
+    # Default TEMP is often inside AppData on a Windows runner: the actual
+    # workspace builder must reject that location. Use a new sibling of the
+    # checkout on its dedicated volume instead; never relax application guards.
+    fixture_parent=REPO.parent
+    need(fixture_parent.drive.upper() not in ('', 'C:') and len(fixture_parent.drive)==2
+         and fixture_parent.drive[0].upper() in 'DEFGHIJKLMNOPQRSTUVWXYZ',
+         'The synthetic assembly suite requires a non-C checkout volume')
+    excluded={'appdata','windows','program files','program files (x86)',
+              'system volume information','$recycle.bin','.git','node_modules','.venv'}
+    need(not any(part.casefold() in excluded for part in fixture_parent.parts),
+         'Protected fixture parent refused')
+    chain(fixture_parent)
+    with tempfile.TemporaryDirectory(prefix='ProjectShell-LocalAI-Fixture-',dir=fixture_parent) as parent:
         ROOT=pathlib.Path(parent);APP=ROOT/'App';APP.mkdir()
         for n in MODULES:shutil.copyfile(REPO/n,APP/n)
         for n in ('Verify-ProjectShell-A41.ps1','Verify-NDLogBridge.py','Verify-Native-Attach.mjs'):
