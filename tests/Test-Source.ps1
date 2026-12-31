@@ -1,7 +1,7 @@
 ﻿# Read-only validation: parse application scripts and check release invariants.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Path $PSScriptRoot -Parent
-$files = @('ProjectShell.ps1', 'ProjectShell.Workspaces.ps1', 'ProjectShell.Catalogue.ps1', 'ProjectShell.Migration.ps1', 'Install-ProjectShell.ps1', 'Diagnose-Launch.ps1')
+$files = @('ProjectShell.ps1', 'ProjectShell.Workspaces.ps1', 'ProjectShell.Catalogue.ps1', 'ProjectShell.Migration.ps1', 'ProjectShell.AI.ps1', 'ProjectShell.OpenCode.ps1', 'ProjectShell.Projects.ps1', 'ProjectShell.Development.ps1', 'Install-ProjectShell.ps1', 'Diagnose-Launch.ps1')
 foreach ($relative in $files) {
     $file = Join-Path $root $relative
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing: $relative" }

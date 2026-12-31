@@ -15,7 +15,7 @@ APP_SCRIPTS = (
     'ProjectShell.ps1',
     'ProjectShell.Workspaces.ps1',
     'ProjectShell.Catalogue.ps1',
-    'ProjectShell.Migration.ps1',
+    'ProjectShell.Migration.ps1', 'ProjectShell.AI.ps1', 'ProjectShell.OpenCode.ps1', 'ProjectShell.Projects.ps1', 'ProjectShell.Development.ps1',
 )
 LOGOS = ('StoreLogo.png', 'Square44x44Logo.png', 'Square150x150Logo.png')
 NAME = 'ProjectShell.CI.Preview'

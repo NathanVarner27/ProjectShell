@@ -31,7 +31,7 @@ function Convert-ProjectNameTransitionValue([string]$Value,[string]$OldName,[str
 
 function Get-ProjectNameTransitionHash([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return '' }
-    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToUpperInvariant()
+    return (& { param([string]$LiteralPath) $ErrorActionPreference = 'Stop'; $resolved = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LiteralPath); $stream = [System.IO.File]::OpenRead($resolved); try { $algorithm = [System.Security.Cryptography.SHA256]::Create(); try { [System.BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-', '') } finally { $algorithm.Dispose() } } finally { $stream.Dispose() } } $Path).ToUpperInvariant()
 }
 
 function New-ProjectNameTransitionPlan([string]$OldName,[string]$NewName,[string]$OldAlias='', [string]$NewAlias='') {
@@ -328,6 +328,29 @@ function Test-ProjectNameTransition($Record) {
     }
 }
 
+# Historical receipts can retain an absolute backup path under the old data root.
+# Resolve only the same validated filename in the same receipt directory.
+function Resolve-ProjectShellReceiptBackup($Record,[string]$Backup) {
+    if (-not $Backup) { return '' }
+    $folder = [IO.Path]::GetFullPath([string]$Record.Folder)
+    $id = [string]$Record.Receipt.Id
+    if ($id -notmatch '^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}$') { throw 'Invalid migration receipt directory.' }
+    # Normalize both sides: Windows can expose the same existing directory
+    # through an 8.3 alias (e.g. RUNNER~1) or its expanded long path.
+    $expectedFolder = [IO.Path]::GetFullPath((Join-Path $script:NameMigrationRoot $id))
+    if ($folder -ine $expectedFolder) { throw 'Invalid migration receipt directory.' }
+    $name = [IO.Path]::GetFileName($Backup)
+    if ($name -notmatch '^shortcut-[0-9a-f]{32}\.lnk$') { throw 'Invalid migration backup filename.' }
+    $local = [IO.Path]::GetFullPath((Join-Path $folder $name))
+    $legacy = [IO.Path]::GetFullPath((Join-Path (Join-Path (Join-Path $env:LOCALAPPDATA 'ProjectShell') 'name-migrations') (Join-Path $id $name)))
+    $original = [IO.Path]::GetFullPath($Backup)
+    if ($original -ine $local -and $original -ine $legacy) { throw 'Migration backup is outside the expected receipt directory.' }
+    if (-not (Test-Path -LiteralPath $local -PathType Leaf)) { throw ('Missing migration backup: ' + $name) }
+    if (((Get-Item -LiteralPath $local -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        ((Get-Item -LiteralPath $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Linked migration backup refused.' }
+    return $local
+}
+
 function Undo-ProjectNameTransition($Record,[string]$Confirmation) {
     if (-not $Record) { throw 'No completed migration to roll back.' }
     $r = $Record.Receipt
@@ -344,7 +367,9 @@ function Undo-ProjectNameTransition($Record,[string]$Confirmation) {
         $before = Join-Path $Record.Folder 'workspaces.before.json'
         if ((Get-ProjectNameTransitionHash $before) -cne $r.WorkspacesBeforeHash) { throw 'Workspace backup checksum mismatch.' }
     }
+    $resolvedBackups = @{}
     foreach ($old in $r.OldLinks) {
+        if ($old.Backup) { $resolvedBackups[[string]$old.Backup] = Resolve-ProjectShellReceiptBackup $Record ([string]$old.Backup) }
         if ($old.Backup -and (Test-Path -LiteralPath ([string]$old.Path))) {
             throw ('Old desktop shortcut path has been reused; rollback stopped: ' + $old.Path)
         }
@@ -363,7 +388,7 @@ function Undo-ProjectNameTransition($Record,[string]$Confirmation) {
     }
     foreach ($link in $r.NewLinks) { Remove-Item -LiteralPath ([string]$link) -Force }
     foreach ($old in $r.OldLinks) {
-        if ($old.Backup) { Copy-Item -LiteralPath ([string]$old.Backup) -Destination ([string]$old.Path) -Force }
+        if ($old.Backup) { Copy-Item -LiteralPath $resolvedBackups[[string]$old.Backup] -Destination ([string]$old.Path) -Force }
     }
     'Rolled back by explicit user request.' | Set-Content -LiteralPath (Join-Path $Record.Folder 'rolled-back.txt')
     Write-Host ('ProjectShell metadata restored from: ' + $Record.Folder) -ForegroundColor Green

@@ -182,7 +182,7 @@ try {
     Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
     $archive = [IO.Compression.ZipFile]::OpenRead($bundle)
     try {
-        $allowed = @('Install-ProjectShell.exe','Install-ProjectShell.ps1','ProjectShell.ps1','ProjectShell.Workspaces.ps1','ProjectShell.Catalogue.ps1','ProjectShell.Migration.ps1','Diagnose-Launch.ps1','README.md','SECURITY.md','CODE_SIGNING_POLICY.md','CHANGELOG.md','LICENSE')
+        $allowed = @('Install-ProjectShell.exe','Install-ProjectShell.ps1','ProjectShell.ps1','ProjectShell.Workspaces.ps1','ProjectShell.Catalogue.ps1','ProjectShell.Migration.ps1', 'ProjectShell.AI.ps1', 'ProjectShell.OpenCode.ps1', 'ProjectShell.Projects.ps1', 'ProjectShell.Development.ps1', 'LOCAL-AI-CODING.md','Diagnose-Launch.ps1','README.md','SECURITY.md','CODE_SIGNING_POLICY.md','CHANGELOG.md','LICENSE')
         $seen = @{}
         if ($archive.Entries.Count -ne $allowed.Count) { throw 'Unexpected embedded ZIP entry count.' }
         foreach ($entry in $archive.Entries) {
@@ -195,7 +195,7 @@ try {
             [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target, $false)
         }
     } finally { $archive.Dispose() }
-    foreach ($name in @('Install-ProjectShell.ps1','ProjectShell.ps1','ProjectShell.Workspaces.ps1','ProjectShell.Catalogue.ps1','ProjectShell.Migration.ps1','Diagnose-Launch.ps1')) {
+    foreach ($name in @('Install-ProjectShell.ps1','ProjectShell.ps1','ProjectShell.Workspaces.ps1','ProjectShell.Catalogue.ps1','ProjectShell.Migration.ps1', 'ProjectShell.AI.ps1', 'ProjectShell.OpenCode.ps1', 'ProjectShell.Projects.ps1', 'ProjectShell.Development.ps1', 'LOCAL-AI-CODING.md','Diagnose-Launch.ps1')) {
         if (-not (Test-Path -LiteralPath (Join-Path $extract $name) -PathType Leaf)) {
             throw ('Missing required component: ' + $name)
         }
@@ -238,6 +238,11 @@ def main() -> None:
             "ProjectShell.Workspaces.ps1",
             "ProjectShell.Catalogue.ps1",
             "ProjectShell.Migration.ps1",
+            "ProjectShell.AI.ps1",
+            "ProjectShell.OpenCode.ps1",
+            "ProjectShell.Projects.ps1",
+            "ProjectShell.Development.ps1",
+            "LOCAL-AI-CODING.md",
             "Diagnose-Launch.ps1",
         }.issubset(set(z.namelist())), "Missing essential installer scripts"
     digest = hashlib.sha256(archive).hexdigest().upper()

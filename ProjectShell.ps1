@@ -4,14 +4,100 @@
 param(
     [string]$LaunchId = '',
     [switch]$SessionMenu,
+    [switch]$OpenCodeDirect,
     [switch]$RestartOnly,
     [switch]$RefreshLinks,
     [switch]$MatchConsole,
-    [switch]$ElevateManager
+    [switch]$ElevateManager,
+    [string]$DataRoot = '',
+    [switch]$DataRootAudit
 )
 
 $ErrorActionPreference = 'Stop'
-$script:AppRoot = Join-Path $env:LOCALAPPDATA 'ProjectShell'
+# A42: app-adjacent marker enables an intentionally isolated portable instance.
+# Existing installed instances without this exact marker keep their normal data resolution.
+function Get-PS42PortableLayout {
+    $marker=Join-Path $PSScriptRoot 'ProjectShell-Portable.json'
+    if(-not(Test-Path -LiteralPath $marker)){
+        $parent=[IO.Path]::GetDirectoryName($PSScriptRoot)
+        if((Split-Path -Leaf $PSScriptRoot) -ceq 'App' -and (Test-Path -LiteralPath (Join-Path $parent 'Data')) -and (Test-Path -LiteralPath (Join-Path $parent 'Links'))){throw 'Portable layout marker missing; no fallback.'}
+        return $null
+    }
+    $item=Get-Item -LiteralPath $marker -Force -ErrorAction Stop
+    if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 1024){throw 'Invalid portable marker; no fallback.'}
+    $m=Get-Content -LiteralPath $marker -Raw -Encoding UTF8|ConvertFrom-Json
+    if($m.Schema -ne 1 -or $m.Kind -cne 'ProjectShellPortableA42' -or @($m.PSObject.Properties).Count -ne 2){throw 'Unrecognized portable marker; no fallback.'}
+    $parent=[IO.Path]::GetDirectoryName($PSScriptRoot)
+    $data=Join-Path $parent 'Data';$links=Join-Path $parent 'Links'
+    foreach($path in @($PSScriptRoot,$data,$links)){
+        if($path -notmatch '^[D-Zd-z]:\\.+' -or $path -match '(?i)(^|\\)(AppData|Windows|Program Files(?: \(x86\))?|\.git|node_modules|\.venv)(\\|$)'){throw 'Portable managed folders require an explicit non-C path outside system/cache folders.'}
+        $cursor=Get-Item -LiteralPath $path -Force -ErrorAction Stop
+        if(-not $cursor.PSIsContainer){throw 'Portable directory missing.'}
+        while($cursor){if($cursor.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Portable linked path refused.'};$cursor=$cursor.Parent}
+    }
+    foreach($name in @('profiles.json','settings.json','workspaces.json')){
+        $f=Get-Item -LiteralPath (Join-Path $data $name) -Force -ErrorAction Stop
+        if($f.PSIsContainer -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $f.Length -gt 2MB){throw 'Invalid portable data file; no fallback.'}
+    }
+    Assert-ProjectShellCustomDataRoot $data
+    return [pscustomobject]@{Data=$data;Links=$links}
+}
+# ProjectShell managed data root. The persisted user choice takes precedence
+# over a process-local test setting, so stale parent environments cannot redirect it.
+function Resolve-ProjectShellDataRoot([string]$AuditRoot = '') {
+    $requested = $AuditRoot
+    if ([string]::IsNullOrWhiteSpace($requested)) {
+        $requested = [Environment]::GetEnvironmentVariable('PROJECTSHELL_DATA_ROOT','User')
+    }
+    if ([string]::IsNullOrWhiteSpace($requested)) { $requested = $env:PROJECTSHELL_DATA_ROOT }
+    if ([string]::IsNullOrWhiteSpace($requested)) {
+        return (Join-Path $env:LOCALAPPDATA 'ProjectShell')
+    }
+    if ($requested -notmatch '^[A-Za-z]:[\\/]') { throw 'PROJECTSHELL_DATA_ROOT must be an absolute local drive path.' }
+    $root = [IO.Path]::GetFullPath($requested)
+    Assert-ProjectShellCustomDataRoot $root
+    return $root
+}
+function Assert-ProjectShellCustomDataRoot([string]$Root) {
+    if (-not (Test-Path -LiteralPath $Root -PathType Container)) { throw ('Configured ProjectShell data root is unavailable; no fallback: ' + $Root) }
+    $cursor = Get-Item -LiteralPath $Root -Force -ErrorAction Stop
+    while ($cursor) {
+        if ($cursor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw ('Linked data-root path refused: ' + $cursor.FullName) }
+        $cursor = $cursor.Parent
+    }
+    foreach ($name in @('profiles.json','settings.json','workspaces.json')) {
+        $path = Join-Path $Root $name
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw ('Configured data root incomplete; no fallback: ' + $name) }
+        if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw ('Linked data file refused: ' + $name) }
+        $obj = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($null -eq $obj -or $null -eq $obj.Version) { throw ('Invalid data file: ' + $name) }
+        if ($name -eq 'profiles.json' -and $null -eq $obj.Profiles) { throw 'Invalid profiles store.' }
+        if ($name -eq 'workspaces.json' -and $null -eq $obj.Workspaces) { throw 'Invalid workspaces store.' }
+    }
+}
+if ($DataRoot -and -not $DataRootAudit) { throw 'Explicit -DataRoot is an audit option; configure PROJECTSHELL_DATA_ROOT for ordinary launches.' }
+$script:PortableLayout=Get-PS42PortableLayout
+if($script:PortableLayout){
+    if($DataRoot){throw 'Portable instance is bound to its adjacent data folder.'}
+    $script:AppRoot=$script:PortableLayout.Data
+}else{$script:AppRoot = Resolve-ProjectShellDataRoot $DataRoot}
+$script:CustomDataRoot = ($script:AppRoot -ine (Join-Path $env:LOCALAPPDATA 'ProjectShell'))
+if ($DataRootAudit) {
+    if ($LaunchId -or $SessionMenu -or $OpenCodeDirect -or $RestartOnly -or $RefreshLinks -or $MatchConsole -or $ElevateManager) {
+        throw 'Data-root audit cannot be combined with launch or maintenance actions.'
+    }
+    foreach ($name in @('profiles.json','settings.json','workspaces.json')) {
+        $path = Join-Path $script:AppRoot $name
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw ('Missing data file: ' + $name) }
+        $obj = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($null -eq $obj -or $null -eq $obj.Version) { throw ('Invalid data file: ' + $name) }
+        if ($name -eq 'profiles.json' -and $null -eq $obj.Profiles) { throw 'Invalid profiles store.' }
+        if ($name -eq 'workspaces.json' -and $null -eq $obj.Workspaces) { throw 'Invalid workspaces store.' }
+        [pscustomobject]@{ File=$name; Version=$obj.Version; SHA256=(& { param([string]$LiteralPath) $ErrorActionPreference = 'Stop'; $resolved = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LiteralPath); $stream = [System.IO.File]::OpenRead($resolved); try { $algorithm = [System.Security.Cryptography.SHA256]::Create(); try { [System.BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-', '') } finally { $algorithm.Dispose() } } finally { $stream.Dispose() } } $path); Profiles=@($obj.Profiles | Where-Object { $null -ne $_ }).Count; Workspaces=@($obj.Workspaces | Where-Object { $null -ne $_ }).Count }
+    }
+    Write-Host ('A02B DATA ROOT AUDIT PASS: ' + $script:AppRoot)
+    return
+}
 $script:StorePath = Join-Path $script:AppRoot 'profiles.json'
 $script:ProgramPath = $PSCommandPath
 $script:Desktop = [Environment]::GetFolderPath('DesktopDirectory')
@@ -28,8 +114,10 @@ if (Test-Path -LiteralPath $script:DesktopSettings -PathType Leaf) {
     catch { Write-Warning ('Desktop path setting could not be read: ' + $_.Exception.Message) }
 }
 
+if($script:PortableLayout){$script:Desktop=$script:PortableLayout.Links}
 
 function Ensure-Store {
+    if ($script:CustomDataRoot) { Assert-ProjectShellCustomDataRoot $script:AppRoot; return }
     if (-not (Test-Path -LiteralPath $script:AppRoot -PathType Container)) {
         New-Item -ItemType Directory -Path $script:AppRoot -Force | Out-Null
     }
@@ -119,6 +207,10 @@ function Find-FreeLinkFile([string]$Name, [string]$ExcludeFile = '') {
 }
 
 function Profile-LinkPath($entry) {
+    if($script:PortableLayout){
+        $name=[string]$entry.ShortcutFile
+        if(-not $name -or $name -ne [IO.Path]::GetFileName($name) -or $name -notmatch '\.lnk$' -or $name.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0){throw 'Portable shortcut must be a local link filename.'}
+    }
     return (Join-Path $script:Desktop ([string]$entry.ShortcutFile))
 }
 
@@ -792,6 +884,23 @@ $script:MigrationModule = Join-Path (Split-Path -Path $script:ProgramPath -Paren
 if (-not (Test-Path -LiteralPath $script:MigrationModule -PathType Leaf)) { throw 'Missing ProjectShell.Migration.ps1; rerun the current installer.' }
 . $script:MigrationModule
 
+# AI modules are optional until the distribution packaging gate is complete.
+$script:UnifiedProjectsAvailable = $false
+$projectRegistryModule = Join-Path $PSScriptRoot 'ProjectShell.Projects.ps1'
+if (Test-Path -LiteralPath $projectRegistryModule -PathType Leaf) { . $projectRegistryModule; $script:UnifiedProjectsAvailable = $true }
+$script:AIAvailable = $false
+$aiModule = Join-Path $PSScriptRoot 'ProjectShell.AI.ps1'
+$openCodeModule = Join-Path $PSScriptRoot 'ProjectShell.OpenCode.ps1'
+if ((Test-Path -LiteralPath $aiModule -PathType Leaf) -and (Test-Path -LiteralPath $openCodeModule -PathType Leaf)) {
+    . $openCodeModule
+    . $aiModule
+    $script:AIAvailable = $true
+}
+
+$script:DevelopmentAvailable = $false
+$developmentModule = Join-Path $PSScriptRoot 'ProjectShell.Development.ps1'
+if (Test-Path -LiteralPath $developmentModule -PathType Leaf) { . $developmentModule; $script:DevelopmentAvailable = $true }
+
 function Show-Manager {
     while ($true) {
         $profiles = @(Read-Store)
@@ -819,6 +928,10 @@ function Show-Manager {
         Write-Host ' 14. Set primary launchable for a shortcut'
         Write-Host ' 15. Optional system dependencies (Catalogue preview only)'
         Write-Host ' 16. Application name transition / migration'
+        if ($script:AIAvailable) { Write-Host ' 17. AI Development Engines' }
+        if ($script:AIAvailable -and $script:UnifiedProjectsAvailable) { Write-Host ' 18. Merge and manage project locations' }
+        if ($script:DevelopmentAvailable) { Write-Host ' 19. Development Workspace Builder' }
+        if ($script:AIAvailable -and $script:UnifiedProjectsAvailable) { Write-Host ' 20. Create direct OpenCode review shortcut' }
         Write-Host '  0. Exit manager'
         $choice = (Read-Host 'Number').Trim()
         try {
@@ -868,6 +981,10 @@ function Show-Manager {
                 '13' { Show-WorkspaceToolsMenu }
                 '15' { Show-ProjectShellCatalogueMenu }
                 '16' { Show-ProjectNameTransitionMenu }
+                '17' { if ($script:AIAvailable) { if ($script:UnifiedProjectsAvailable) { Show-PSUnifiedAISelection $profiles } else { $selected=Select-Profile $profiles 'AI project number'; if ($selected) { Show-ProjectShellAIEngineMenu $selected } } } else { Write-Host 'AI integration modules are unavailable.' } }
+                '18' { if ($script:AIAvailable -and $script:UnifiedProjectsAvailable) { Show-PSUnifiedProjectManagement } else { Write-Host 'Unified project registry unavailable.' } }
+                '19' { if ($script:DevelopmentAvailable) { Show-PSDevelopmentWorkspaceBuilder } else { Write-Host 'Development Workspace Builder unavailable.' } }
+                '20' { $selected=Select-Profile @($profiles|Where-Object {$_.Admin -is [bool] -and -not $_.Admin}) 'OpenCode shortcut project'; if($selected){New-PSDirectOpenCodeLink $selected} }
                 '14' {
                     $selected = Select-Profile $profiles 'Set launchable for shortcut number'
                     if ($null -ne $selected) { Set-ProfileLaunchable $selected }
@@ -962,6 +1079,113 @@ function Invoke-ProjectTask($entry) {
     Set-ProjectTitle $entry.Name
 }
 
+# A27A: separate shortcut, no overwrite of ordinary project links.
+function Get-PSDirectOpenCodeProject($Entry) {
+    if(-not $script:AIAvailable -or -not $script:UnifiedProjectsAvailable -or -not $script:CustomDataRoot){throw 'Dedicated project registry and AI modules are required.'}
+    if(Test-IsAdmin){throw 'Use a standard non-administrator PowerShell session.'}
+    if(-not $Entry -or $Entry.Admin -isnot [bool] -or $Entry.Admin){throw 'A saved non-admin project is required.'}
+    $project=New-ProjectShellAIProject $Entry
+    $project=Resolve-PSUnifiedExistingAIProject $project
+    $project.Path=Resolve-PSDevelopmentRoot $project.Path
+    return $project
+}
+function New-PSDirectOpenCodeLink($Entry) {
+    $project=Get-PSDirectOpenCodeProject $Entry
+    $id=[guid]::Empty
+    if(-not [guid]::TryParse([string]$Entry.Id,[ref]$id) -or $id -eq [guid]::Empty){throw 'Invalid project profile ID.'}
+    $program=(Resolve-Path -LiteralPath $script:ProgramPath).ProviderPath
+    Assert-PSOpenCodeManagedStoragePath $program
+    $desktop=(Resolve-Path -LiteralPath $script:Desktop).ProviderPath
+    $name=Find-FreeLinkFile ($Entry.Name+' - OpenCode Review')
+    $destination=Join-Path $desktop $name
+    $temporary=Join-Path $desktop ('.ProjectShell-OpenCode-'+[guid]::NewGuid().ToString('N')+'.lnk')
+    $ps=Get-StandardPowerShellExe
+    $args='-NoLogo -NoProfile -NoExit -File '+(Quote-Arg $program)+' -LaunchId '+(Quote-Arg $id.ToString('D'))+' -OpenCodeDirect'
+    Write-Host ('Project: '+$project.Name)
+    Write-Host ('Working directory: '+$project.Path)
+    Write-Host ('New shortcut: '+$destination)
+    Write-Host ('Private reviewed launcher: '+$program)
+    Write-Host 'The shortcut starts the no-inference review directly, then returns to the project session menu. Existing shortcuts are untouched.'
+    if((Read-Host 'Type CREATE OPENCODE SHORTCUT (Enter cancels)') -cne 'CREATE OPENCODE SHORTCUT'){return}
+    if(Test-Path -LiteralPath $destination){throw 'Shortcut path already exists; no overwrite.'}
+    $shell=$null;$link=$null;$verify=$null
+    try{
+        $shell=New-Object -ComObject WScript.Shell
+        $link=$shell.CreateShortcut($temporary)
+        $link.TargetPath=$ps
+        $link.Arguments=$args
+        $link.WorkingDirectory=$project.Path
+        $link.Description='ProjectShell OpenCode interface review; return to the project menu on exit.'
+        $link.IconLocation=$ps+',0';$link.WindowStyle=1
+        $link.Save()
+        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($link);$link=$null
+        if(Get-LinkRunAsFlag $temporary){throw 'New shortcut unexpectedly requests elevation.'}
+        $verify=$shell.CreateShortcut($temporary)
+        if($verify.TargetPath -ine $ps -or $verify.Arguments -cne $args -or $verify.WorkingDirectory -ine $project.Path){throw 'Shortcut readback mismatch.'}
+        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($verify);$verify=$null
+        [IO.File]::Move($temporary,$destination)
+        Write-Host ('PASS: direct project-specific OpenCode shortcut verified: '+$destination)
+        Write-Host ('Saved to folder: '+$desktop)
+    }finally{
+        if($verify){[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($verify)}
+        if($link){[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($link)}
+        if($shell){[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell)}
+        if(Test-Path -LiteralPath $temporary){Remove-Item -LiteralPath $temporary -Force}
+    }
+}
+# A27D: saved software is not managed AI/development storage.
+# Installed applications may live on C: (including LocalAppData) or another local drive.
+function Resolve-PSRegisteredSoftwareLaunchable([string]$Target){
+    if([string]::IsNullOrWhiteSpace($Target) -or $Target -notmatch '^[A-Za-z]:[\\/]' -or $Target.Substring(2).Contains(':')){throw 'Saved launchable must be an explicit local file path.'}
+    $full=[IO.Path]::GetFullPath($Target)
+    $root=[IO.Path]::GetPathRoot($full)
+    $drive=New-Object IO.DriveInfo($root)
+    if($drive.DriveType -notin @([IO.DriveType]::Fixed,[IO.DriveType]::Removable)){throw 'Saved launchable must be on a local physical drive.'}
+    if(-not (Test-Path -LiteralPath $full -PathType Leaf)){throw 'Saved launchable is not a file.'}
+    $resolved=(Resolve-Path -LiteralPath $full -ErrorAction Stop).ProviderPath
+    Assert-ProjectShellAIPathChain $resolved
+    if([IO.Path]::GetExtension($resolved).ToLowerInvariant() -notin @('.ps1','.exe','.cmd','.bat','.py','.js','.jar')){throw 'Unsupported saved launchable format.'}
+    return $resolved
+}
+
+function Show-PSRegisteredProjectAccess($Current) {
+    if(Test-IsAdmin){throw 'Use a standard non-administrator PowerShell session.'}
+    $choices=@(Read-Store|Where-Object {$_.Admin -is [bool] -and -not $_.Admin})
+    $chosen=Select-Profile $choices 'Choose registered software'
+    if(-not $chosen){return}
+    $project=Get-PSDirectOpenCodeProject $chosen
+    $tool=Get-ProfileLaunchable $chosen
+    Write-Host ('Selected: '+$project.Name)
+    Write-Host ('Development root: '+$project.Path)
+    Write-Host ('Saved launchable: '+$(if($tool){$tool}else{'(not configured)'}))
+    Write-Host ' 1. Open development folder in Explorer'
+    Write-Host ' 2. Open selected project OpenCode interface (no inference)'
+    Write-Host ' 3. Launch saved software (explicit confirmation)'
+    Write-Host ' 4. Reference a selected source excerpt in current project OpenCode'
+    Write-Host ' 0. Back'
+    switch((Read-Host 'Number').Trim()){
+        '1' {
+            if((Read-Host 'Type OPEN FOLDER') -cne 'OPEN FOLDER'){return}
+            $explorer=Join-Path $env:SystemRoot 'explorer.exe'
+            Start-Process -FilePath $explorer -ArgumentList (Quote-Arg $project.Path)
+        }
+        '2' {Show-PSOpenCodeInterfaceReview $project}
+        '3' {
+            if(-not $tool){throw 'No saved launchable. Configure it in the regular ProjectShell settings first.'}
+            $tool=Resolve-PSRegisteredSoftwareLaunchable $tool
+            $hash=Get-PSReviewedFileSHA256 $tool
+            Write-Host ('Exact software: '+$tool)
+            Write-Host ('Working directory: '+$project.Path)
+            if((Read-Host 'Type LAUNCH SELECTED SOFTWARE') -cne 'LAUNCH SELECTED SOFTWARE'){return}
+            if((Resolve-PSRegisteredSoftwareLaunchable $tool) -ine $tool -or (Get-PSReviewedFileSHA256 $tool) -cne $hash){throw 'Selected software changed.'}
+            Invoke-SavedTool $tool $project.Path
+        }
+        '4' { Show-PSOpenCodeReferenceReview (Get-PSDirectOpenCodeProject $Current) $project }
+        '0' {return}
+        default {Write-Host 'Cancelled.'}
+    }
+}
+
 function Show-OpenProjectMenu([string]$Id) {
     while ($true) {
         $entry = Get-ProfileById $Id
@@ -979,6 +1203,9 @@ function Show-OpenProjectMenu([string]$Id) {
         Write-Host '  8. DevTools folder and saved tool lookups'
         Write-Host '  9. Optional system dependencies (Catalogue preview only)'
         Write-Host ' 10. Application name transition / migration'
+        if ($script:AIAvailable) { Write-Host ' 11. AI Development Engines' }
+        if ($script:DevelopmentAvailable) { Write-Host ' 12. Development Workspace Builder' }
+        if ($script:AIAvailable -and $script:UnifiedProjectsAvailable) { Write-Host ' 13. Create direct OpenCode review shortcut'; Write-Host ' 14. Open other registered software / project'; Write-Host ' 15. OpenCode with native ProjectShell controls (review)'; Write-Host ' 16. Test native Working/Ready with local AI (synthetic)'; Write-Host ' 17. OpenCode with native controls and verified 7B model (synthetic)'; Write-Host ' 18. Resume coding from AI handoff / linked references'; Write-Host ' 19. Link optional software reference to this project'; Write-Host ' 20. Review AI proposal / stage and test private copy'; Write-Host ' 21. Promote one tested AI proposal (explicit approval)'; Write-Host ' 22. Project memory and sharing'; Write-Host ' 23. Direct local coding review (reviewed context)'; Write-Host ' 24. Activity tracking (NDLog)' }
         Write-Host '  0. Return to PowerShell prompt'
         $answer = (Read-Host 'Number').Trim()
         try {
@@ -996,6 +1223,20 @@ function Show-OpenProjectMenu([string]$Id) {
                 '8' { Show-WorkspaceToolsMenu }
                 '9' { Show-ProjectShellCatalogueMenu }
                 '10' { Show-ProjectNameTransitionMenu }
+                '11' { if ($script:AIAvailable) { Show-ProjectShellAIEngineMenu $entry } else { Write-Host 'AI integration modules are unavailable.' } }
+                '12' { if ($script:DevelopmentAvailable) { Show-PSDevelopmentWorkspaceBuilder $entry } else { Write-Host 'Development Workspace Builder unavailable.' } }
+                '13' { New-PSDirectOpenCodeLink $entry }
+                '14' { Show-PSRegisteredProjectAccess $entry }
+                '15' { Show-PSOpenCodeNativeControlsReview (Get-PSDirectOpenCodeProject $entry) $entry }
+                '16' { Show-PSOpenCodeNativeControlsReview (Get-PSDirectOpenCodeProject $entry) $entry -StatusReview }
+                '17' { Show-PSOpenCodeNativeControlsReview (Get-PSDirectOpenCodeProject $entry) $entry -StatusReview -CodingReview }
+                '18' { Show-PSAI33HandoffReview (Get-PSDirectOpenCodeProject $entry) $entry }
+                '19' { Show-PSAI33LinkComponent (Get-PSDirectOpenCodeProject $entry) }
+                '20' { if($script:DevelopmentAvailable){Show-PSAI35PatchReview (Get-PSDirectOpenCodeProject $entry)}else{Write-Host 'Development review support unavailable.'} }
+                '21' { if($script:DevelopmentAvailable){Show-PSAI36Promotion (Get-PSDirectOpenCodeProject $entry)}else{Write-Host 'Development review support unavailable.'} }
+                '22' { Show-PSAI37MemoryMenu (Get-PSDirectOpenCodeProject $entry) }
+                '23' { Show-PSAI33HandoffReview (Get-PSDirectOpenCodeProject $entry) $entry -DirectLocal }
+                '24' { Show-PSAI41TrackingMenu }
                 '5' {
                     Enter-UserProfileFolder
                     # Leave the project menu so the user can enter regular commands.
@@ -1011,6 +1252,17 @@ function Show-OpenProjectMenu([string]$Id) {
 }
 
 try {
+    if($script:PortableLayout -and ((Test-IsAdmin) -or $ElevateManager)){throw 'Portable review requires standard user; no elevation.'}
+    if($OpenCodeDirect){
+        if(-not $LaunchId -or $SessionMenu -or $RestartOnly -or $RefreshLinks -or $MatchConsole -or $ElevateManager){throw 'Direct OpenCode requires exactly one saved project launch ID.'}
+        $entry=Get-ProfileById $LaunchId
+        $project=Get-PSDirectOpenCodeProject $entry
+        Set-ProjectTitle ($project.Name+' | OpenCode')
+        Show-PSOpenCodeInterfaceReview $project
+        Write-Host ('Returned to ProjectShell: '+$project.Name)
+        Show-OpenProjectMenu $LaunchId
+        return
+    }
     if ($ElevateManager -and -not (Test-IsAdmin)) {
         # Dedicated admin manager entrypoint. Windows asks for UAC approval;
         # the normal manager launcher never calls this path.
@@ -1039,6 +1291,7 @@ try {
             Write-Host 'No project startup command was run.' -ForegroundColor Yellow
             return
         }
+        if($script:PortableLayout -and [bool]$entry.Admin){throw 'Portable review does not permit administrator project launches.'}
         if ([bool]$entry.Admin -and -not (Test-IsAdmin)) {
             Write-Host 'This shortcut requests administrator privileges. Windows will ask for approval.' -ForegroundColor Yellow
             $argumentText = '-NoLogo -NoExit -ExecutionPolicy Bypass -File ' + (Quote-Arg $script:ProgramPath) + ' -LaunchId ' + (Quote-Arg $LaunchId)

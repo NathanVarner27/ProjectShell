@@ -1,0 +1,59 @@
+# ProjectShell local AI development (review candidate)
+
+ProjectShell can connect a project to an existing local OpenCode/Ollama setup.
+It checks available RAM, GPU resources, managed storage and exact installed
+models, then provides benchmark-based guidance. It does not guarantee that a
+computer can run a capable coding model. Use AI Development Engines > OpenCode
+> AI Benchmark and Setup to discover and connect existing tools, review missing
+dependencies, and benchmark an installed model. Downloads and installation are
+operator-approved and license-dependent.
+
+## Moving a project from another AI assistant
+
+1. Keep the project source on the computer. Make a short handoff Markdown file
+   with goals, current status, key files, design decisions, tests and the next
+   task. Do not include passwords, tokens or personal data.
+2. Register the project's actual development folder. The Development Workspace
+   Builder can inventory scattered source, identify collisions, assemble a
+   private review copy and verify selected build/test commands.
+3. Open the project session. Option 18 reviews selected handoff/source excerpts,
+   optional linked component documentation and memory. Option 23 performs one
+   controlled direct local coding request on reviewed context. Direct coding
+   currently requires a current passing benchmark for the exact supported 7B
+   model and sufficient available resources.
+4. Review the answer manually. Option 20 stages exact old/new text replacements
+   in a private copy, with optional explicitly approved local build/test commands.
+   Option 21 promotes one tested source file with explicit approval and local
+   rollback evidence. No automatic Git commit, publication or arbitrary model
+   tool calls occur in this route.
+5. Option 19 links a component reference without executing its source. Option 22
+   manages manually saved local notes. Global is the default, with scoped,
+   private and Off modes and app/group sharing controls. Existing chat history
+   is not imported, and already submitted text cannot be recalled.
+6. Option 24 optionally links existing NDLog for fixed outcome metadata. Off is
+   the default; Basic records fixed events, Verbose adds approved numeric counts.
+   No prompts, answers, source text or memory notes enter the tracking bridge.
+
+Native OpenCode controls include Return to ProjectShell, Attach files, Memory,
+Other projects and working/ready status. They currently use the exact reviewed
+OpenCode 1.19.6 and pinned UI dependencies. Interface-only mode deliberately
+has no inference; use the reviewed local coding route for actual model requests.
+
+## Storage and portable setup
+
+Ordinary installed applications may be on C:. Managed development/AI data
+requires a configured healthy non-C local destination and no automatic fallback.
+A machine without that storage option must defer the managed workflow. Storage,
+RAM, model identity and handler checks are not bypassed. If the local server
+disconnects, no completed benchmark is claimed; restart only after inspection.
+
+The separately reviewed portable setup creates a fresh project instance with
+private App, Data and Links folders. It does not copy another user's memory,
+credentials, receipts or absolute project paths. The project and tools directory
+are chosen locally; existing tools may be linked. Do not move a configured
+instance to an alternate drive without reviewing paths and shortcuts.
+
+A portable installation is not autonomous coding, a replacement for tests or a
+promise of continuous server availability. Cross-project access depends on
+local review and explicit selected context. Existing software and licenses
+remain separate; no bundled model, Node dependency tree or NDLog installation.

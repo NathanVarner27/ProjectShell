@@ -59,7 +59,7 @@ if ($registerManagedInstall) {
         }
     }
     Assert-ManagedUnlinked $managedRoot
-    $managedNames = @('ProjectShell.ps1','ProjectShell.Workspaces.ps1','ProjectShell.Catalogue.ps1','ProjectShell.Migration.ps1','Install-ProjectShell.ps1','Install-ProjectShell.exe','Diagnose-Launch.ps1','README.md','Project Shell Manager.lnk','Project Shell Manager (Administrator).lnk','Uninstall-ProjectShell.ps1')
+    $managedNames = @('ProjectShell.ps1','ProjectShell.Workspaces.ps1','ProjectShell.Catalogue.ps1','ProjectShell.Migration.ps1', 'ProjectShell.AI.ps1', 'ProjectShell.OpenCode.ps1', 'ProjectShell.Projects.ps1', 'ProjectShell.Development.ps1','Install-ProjectShell.ps1','Install-ProjectShell.exe','Diagnose-Launch.ps1','README.md', 'LOCAL-AI-CODING.md','Project Shell Manager.lnk','Project Shell Manager (Administrator).lnk','Uninstall-ProjectShell.ps1')
     foreach ($name in $managedNames + @('.projectshell-install.json','README.txt')) { Assert-ManagedUnlinked (Join-Path $managedRoot $name) }
     if (Test-Path -LiteralPath $managedKey) {
         $prior = Get-ItemProperty -LiteralPath $managedKey
@@ -135,7 +135,40 @@ if (-not $registerManagedInstall -and (Test-Path -LiteralPath (Join-Path $instal
 $sourceRoot = $PSScriptRoot
 $sourceProgram = Join-Path $sourceRoot 'ProjectShell.ps1'
 $targetProgram = Join-Path $installRoot 'ProjectShell.ps1'
-$dataRoot = Join-Path $env:LOCALAPPDATA 'ProjectShell'
+# ProjectShell managed data root. The persisted user choice takes precedence
+# over a process-local test setting, so stale parent environments cannot redirect it.
+function Resolve-ProjectShellDataRoot([string]$AuditRoot = '') {
+    $requested = $AuditRoot
+    if ([string]::IsNullOrWhiteSpace($requested)) {
+        $requested = [Environment]::GetEnvironmentVariable('PROJECTSHELL_DATA_ROOT','User')
+    }
+    if ([string]::IsNullOrWhiteSpace($requested)) { $requested = $env:PROJECTSHELL_DATA_ROOT }
+    if ([string]::IsNullOrWhiteSpace($requested)) {
+        return (Join-Path $env:LOCALAPPDATA 'ProjectShell')
+    }
+    if ($requested -notmatch '^[A-Za-z]:[\\/]') { throw 'PROJECTSHELL_DATA_ROOT must be an absolute local drive path.' }
+    $root = [IO.Path]::GetFullPath($requested)
+    Assert-ProjectShellCustomDataRoot $root
+    return $root
+}
+function Assert-ProjectShellCustomDataRoot([string]$Root) {
+    if (-not (Test-Path -LiteralPath $Root -PathType Container)) { throw ('Configured ProjectShell data root is unavailable; no fallback: ' + $Root) }
+    $cursor = Get-Item -LiteralPath $Root -Force -ErrorAction Stop
+    while ($cursor) {
+        if ($cursor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw ('Linked data-root path refused: ' + $cursor.FullName) }
+        $cursor = $cursor.Parent
+    }
+    foreach ($name in @('profiles.json','settings.json','workspaces.json')) {
+        $path = Join-Path $Root $name
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw ('Configured data root incomplete; no fallback: ' + $name) }
+        if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw ('Linked data file refused: ' + $name) }
+        $obj = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($null -eq $obj -or $null -eq $obj.Version) { throw ('Invalid data file: ' + $name) }
+        if ($name -eq 'profiles.json' -and $null -eq $obj.Profiles) { throw 'Invalid profiles store.' }
+        if ($name -eq 'workspaces.json' -and $null -eq $obj.Workspaces) { throw 'Invalid workspaces store.' }
+    }
+}
+$dataRoot = Resolve-ProjectShellDataRoot
 $profileStore = Join-Path $dataRoot 'profiles.json'
 $settingsFile = Join-Path $dataRoot 'settings.json'
 
@@ -147,7 +180,7 @@ New-Item -Path $dataRoot -ItemType Directory -Force | Out-Null
 
 # When source and installation locations match, never copy a file onto itself.
 # If extracted elsewhere, replace just the app/installer/readme at the stable installation path.
-foreach ($fileName in @('ProjectShell.ps1', 'ProjectShell.Workspaces.ps1', 'ProjectShell.Catalogue.ps1', 'ProjectShell.Migration.ps1', 'Install-ProjectShell.ps1', 'Install-ProjectShell.exe', 'Diagnose-Launch.ps1', 'README.md', 'README.txt')) {
+foreach ($fileName in @('ProjectShell.ps1', 'ProjectShell.Workspaces.ps1', 'ProjectShell.Catalogue.ps1', 'ProjectShell.Migration.ps1', 'ProjectShell.AI.ps1', 'ProjectShell.OpenCode.ps1', 'ProjectShell.Projects.ps1', 'ProjectShell.Development.ps1', 'Install-ProjectShell.ps1', 'Install-ProjectShell.exe', 'Diagnose-Launch.ps1', 'README.md', 'LOCAL-AI-CODING.md', 'README.txt')) {
     $from = Join-Path $sourceRoot $fileName
     $to = Join-Path $installRoot $fileName
     if (-not (Test-Path -LiteralPath $from -PathType Leaf)) { continue }
@@ -605,7 +638,7 @@ $marker = Join-Path $root '.projectshell-install.json'
 Assert-Unlinked $marker
 $record = Get-Content -LiteralPath $marker -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($record.Root -ne $root -or $record.Schema -ne 1) { throw 'Install inventory mismatch.' }
-$allowed = @('ProjectShell.ps1','ProjectShell.Workspaces.ps1','ProjectShell.Catalogue.ps1','ProjectShell.Migration.ps1','Install-ProjectShell.ps1','Install-ProjectShell.exe','Diagnose-Launch.ps1','README.md','Project Shell Manager.lnk','Project Shell Manager (Administrator).lnk','Uninstall-ProjectShell.ps1')
+$allowed = @('ProjectShell.ps1','ProjectShell.Workspaces.ps1','ProjectShell.Catalogue.ps1','ProjectShell.Migration.ps1', 'ProjectShell.AI.ps1', 'ProjectShell.OpenCode.ps1', 'ProjectShell.Projects.ps1', 'ProjectShell.Development.ps1','Install-ProjectShell.ps1','Install-ProjectShell.exe','Diagnose-Launch.ps1','README.md', 'LOCAL-AI-CODING.md','Project Shell Manager.lnk','Project Shell Manager (Administrator).lnk','Uninstall-ProjectShell.ps1')
 $seen = @{}
 foreach ($entry in @($record.Files)) {
     $name = [string]$entry.Name

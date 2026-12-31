@@ -5,6 +5,7 @@
 param([Parameter(Mandatory=$true)][string]$ZipPath)
 
 $ErrorActionPreference = 'Stop'
+if ([Environment]::GetEnvironmentVariable('PROJECTSHELL_DATA_ROOT','User') -or $env:PROJECTSHELL_DATA_ROOT) { throw 'Configured ProjectShell data root detected; disposable install test refused.' }
 if ($env:OS -ne 'Windows_NT') { throw 'Windows-only test.' }
 if (-not (Test-Path -LiteralPath $ZipPath -PathType Leaf)) { throw 'Installer ZIP missing.' }
 
@@ -53,7 +54,7 @@ try {
     finally { $process.Dispose() }
 
     foreach ($file in @('ProjectShell.ps1', 'ProjectShell.Workspaces.ps1', 'ProjectShell.Catalogue.ps1',
-                         'Install-ProjectShell.ps1', 'ProjectShell.Migration.ps1', 'Diagnose-Launch.ps1', 'Install-ProjectShell.exe')) {
+                         'Install-ProjectShell.ps1', 'ProjectShell.Migration.ps1', 'ProjectShell.AI.ps1', 'ProjectShell.OpenCode.ps1', 'ProjectShell.Projects.ps1', 'ProjectShell.Development.ps1', 'LOCAL-AI-CODING.md', 'Diagnose-Launch.ps1', 'Install-ProjectShell.exe')) {
         $path = Join-Path $installed $file
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw ('Installed file missing: ' + $file) }
         if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne

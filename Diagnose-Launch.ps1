@@ -5,8 +5,42 @@ param([string]$InstallRoot = '')
 $ErrorActionPreference = 'Stop'
 # By default, diagnose the folder that actually contains this script.
 $root = if ([string]::IsNullOrWhiteSpace($InstallRoot)) { $PSScriptRoot } else { [IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($InstallRoot)) }
-$data = Join-Path $env:LOCALAPPDATA 'ProjectShell'
+# ProjectShell managed data root. The persisted user choice takes precedence
+# over a process-local test setting, so stale parent environments cannot redirect it.
+function Resolve-ProjectShellDataRoot([string]$AuditRoot = '') {
+    $requested = $AuditRoot
+    if ([string]::IsNullOrWhiteSpace($requested)) {
+        $requested = [Environment]::GetEnvironmentVariable('PROJECTSHELL_DATA_ROOT','User')
+    }
+    if ([string]::IsNullOrWhiteSpace($requested)) { $requested = $env:PROJECTSHELL_DATA_ROOT }
+    if ([string]::IsNullOrWhiteSpace($requested)) {
+        return (Join-Path $env:LOCALAPPDATA 'ProjectShell')
+    }
+    if ($requested -notmatch '^[A-Za-z]:[\\/]') { throw 'PROJECTSHELL_DATA_ROOT must be an absolute local drive path.' }
+    $root = [IO.Path]::GetFullPath($requested)
+    Assert-ProjectShellCustomDataRoot $root
+    return $root
+}
+function Assert-ProjectShellCustomDataRoot([string]$Root) {
+    if (-not (Test-Path -LiteralPath $Root -PathType Container)) { throw ('Configured ProjectShell data root is unavailable; no fallback: ' + $Root) }
+    $cursor = Get-Item -LiteralPath $Root -Force -ErrorAction Stop
+    while ($cursor) {
+        if ($cursor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw ('Linked data-root path refused: ' + $cursor.FullName) }
+        $cursor = $cursor.Parent
+    }
+    foreach ($name in @('profiles.json','settings.json','workspaces.json')) {
+        $path = Join-Path $Root $name
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw ('Configured data root incomplete; no fallback: ' + $name) }
+        if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw ('Linked data file refused: ' + $name) }
+        $obj = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($null -eq $obj -or $null -eq $obj.Version) { throw ('Invalid data file: ' + $name) }
+        if ($name -eq 'profiles.json' -and $null -eq $obj.Profiles) { throw 'Invalid profiles store.' }
+        if ($name -eq 'workspaces.json' -and $null -eq $obj.Workspaces) { throw 'Invalid workspaces store.' }
+    }
+}
+$data = Resolve-ProjectShellDataRoot
 Write-Host 'PROJECT SHELL | LAUNCH DIAGNOSTICS' -ForegroundColor Cyan
+Write-Host ('Data root: ' + $data)
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($identity)
 Write-Host ('Current PowerShell: ' + (Get-Process -Id $PID).Path)
