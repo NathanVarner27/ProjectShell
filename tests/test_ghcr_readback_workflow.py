@@ -35,6 +35,11 @@ class ReadOnlyGHCRWorkflowTests(unittest.TestCase):
         ):
             self.assertIn(required, self.text)
 
+    def test_readback_accepts_only_original_known_versions(self):
+        self.assertIn("artifact_version:", self.text)
+        self.assertIn('[[ "$ARTIFACT_VERSION" == \'1.2.0\' || "$ARTIFACT_VERSION" == \'1.3.0\' ]]', self.text)
+        self.assertIn('--version "$ARTIFACT_VERSION"', self.text)
+
     def test_rechecks_github_attestation_and_msix_receipt(self):
         self.assertIn("gh attestation verify", self.text)
         self.assertIn("prepare-ghcr-pilot.py", self.text)

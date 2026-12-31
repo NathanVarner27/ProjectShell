@@ -30,5 +30,5 @@ native/*.lib
 ProjectShell-Manager.exe
 ci-msix-stage/
 ci-manager/
-ProjectShell-v1.2.0-CI-UNSIGNED-STRUCTURAL-ONLY.msix
+ProjectShell-v*-CI-UNSIGNED-STRUCTURAL-ONLY.msix
 ci-msix-acceptance.json

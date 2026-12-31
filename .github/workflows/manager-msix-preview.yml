@@ -56,7 +56,7 @@ jobs:
           $sdks = @(Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -File -Filter makeappx.exe -ErrorAction Stop | Where-Object { $_.FullName -match '[\\/]x64[\\/]makeappx\.exe$' })
           if ($sdks.Count -eq 0) { throw 'Windows SDK makeappx.exe unavailable' }
           $makeappx = ($sdks | Sort-Object FullName -Descending | Select-Object -First 1).FullName
-          $package = Join-Path $PWD 'ProjectShell-v1.2.0-CI-UNSIGNED-STRUCTURAL-ONLY.msix'
+          $package = Join-Path $PWD 'ProjectShell-v1.3.0-CI-UNSIGNED-STRUCTURAL-ONLY.msix'
           & $makeappx pack /d (Join-Path $PWD 'ci-msix-stage') /p $package /no
           if ($LASTEXITCODE -ne 0) { throw 'MakeAppx failed' }
           python scripts/msix_preview_ci.py verify --source . --manager ci-manager/ProjectShell-Manager.exe --package $package --receipt ci-msix-acceptance.json
@@ -64,8 +64,8 @@ jobs:
       - name: Upload CI structural preview only (not official release)
         uses: actions/upload-artifact@v6
         with:
-          name: ProjectShell-v1.2.0-CI-MSIX-STRUCTURAL-ONLY
+          name: ProjectShell-v1.3.0-CI-MSIX-STRUCTURAL-ONLY
           path: |
-            ProjectShell-v1.2.0-CI-UNSIGNED-STRUCTURAL-ONLY.msix
+            ProjectShell-v1.3.0-CI-UNSIGNED-STRUCTURAL-ONLY.msix
             ci-msix-acceptance.json
           if-no-files-found: error

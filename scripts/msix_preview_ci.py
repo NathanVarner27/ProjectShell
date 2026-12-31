@@ -20,7 +20,7 @@ APP_SCRIPTS = (
 LOGOS = ('StoreLogo.png', 'Square44x44Logo.png', 'Square150x150Logo.png')
 NAME = 'ProjectShell.CI.Preview'
 PUBLISHER = 'CN=ProjectShell CI Preview'
-VERSION = '1.2.0.0'
+VERSION = '1.3.0.0'
 FNS = 'http://schemas.microsoft.com/appx/manifest/foundation/windows10'
 UAP = 'http://schemas.microsoft.com/appx/manifest/uap/windows10'
 UAP10 = 'http://schemas.microsoft.com/appx/manifest/uap/windows10/10'
@@ -40,7 +40,7 @@ def manifest() -> bytes:
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
          IgnorableNamespaces="uap10">
   <Identity Name="ProjectShell.CI.Preview" Publisher="CN=ProjectShell CI Preview"
-            Version="1.2.0.0" ProcessorArchitecture="x64" />
+            Version="1.3.0.0" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>ProjectShell CI Structural Preview</DisplayName>
     <PublisherDisplayName>ProjectShell Development</PublisherDisplayName>
@@ -116,7 +116,7 @@ def stage(source: Path, manager: Path, out: Path) -> None:
     for name in LOGOS:
         shutil.copyfile(ASSETS/name, out/'Assets'/name)
     (out/'AppxManifest.xml').write_bytes(manifest())
-    print('CI MSIX STAGED: source-built manager + 4 scripts + temporary assets')
+    print('CI MSIX STAGED: source-built manager + 8 scripts + temporary assets')
 
 
 def verify(source: Path, manager: Path, package: Path, receipt: Path) -> None:

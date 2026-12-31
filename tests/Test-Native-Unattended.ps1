@@ -44,7 +44,7 @@ try {
         Invoke-Bounded $launcher '--silent'
         Invoke-Bounded $launcher '--silent-with-progress'
         $r = Get-ItemProperty -LiteralPath $key
-        if ($r.InstallLocation -ne $installed -or $r.DisplayVersion -ne '1.2.0' -or -not $r.QuietUninstallString) { throw 'Registration mismatch.' }
+        if ($r.InstallLocation -ne $installed -or $r.DisplayVersion -ne '1.3.0' -or -not $r.QuietUninstallString) { throw 'Registration mismatch.' }
         foreach ($name in @('ProjectShell.ps1','Install-ProjectShell.ps1','Install-ProjectShell.exe','ProjectShell.Workspaces.ps1','ProjectShell.Catalogue.ps1','ProjectShell.Migration.ps1', 'ProjectShell.AI.ps1', 'ProjectShell.OpenCode.ps1', 'ProjectShell.Projects.ps1', 'ProjectShell.Development.ps1', 'LOCAL-AI-CODING.md','Diagnose-Launch.ps1')) {
             if ((Get-FileHash -LiteralPath (Join-Path $installed $name)).Hash -ne (Get-FileHash -LiteralPath (Join-Path $package $name)).Hash) { throw ('Installed file mismatch: '+$name) }
         }

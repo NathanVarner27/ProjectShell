@@ -15,10 +15,21 @@ import struct
 import zipfile
 from pathlib import Path
 
-ZIP_NAME = "ProjectShell-v1.2.0-Windows-x64.zip"
-EXE_NAME = "ProjectShell-v1.2.0-Windows-x64-Setup.exe"
+RELEASE_VERSION = "1.3.0"
+SUPPORTED_VERSIONS = ("1.2.0", RELEASE_VERSION)
+
+
+def artifact_names(version: str) -> tuple[str, str, str]:
+    if version not in SUPPORTED_VERSIONS:
+        raise ValueError("Unsupported artifact version")
+    prefix = f"ProjectShell-v{version}"
+    return (f"{prefix}-Windows-x64.zip",
+            f"{prefix}-Windows-x64-Setup.exe",
+            f"{prefix}-CI-UNSIGNED-STRUCTURAL-ONLY.msix")
+
+
+ZIP_NAME, EXE_NAME, MSIX_NAME = artifact_names(RELEASE_VERSION)
 SUM_NAME = "SHA256SUMS.txt"
-MSIX_NAME = "ProjectShell-v1.2.0-CI-UNSIGNED-STRUCTURAL-ONLY.msix"
 MSIX_RECEIPT = "ci-msix-acceptance.json"
 METADATA_NAME = "distribution-metadata.json"
 EXPECTED = {ZIP_NAME, EXE_NAME}
@@ -44,7 +55,7 @@ def verify_pe(path: Path) -> None:
         raise ValueError("Setup EXE is not x64")
 
 
-def check_checksums(path: Path, base: Path) -> None:
+def check_checksums(path: Path, base: Path, expected: set[str] = EXPECTED) -> None:
     entries: dict[str, str] = {}
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
@@ -53,10 +64,10 @@ def check_checksums(path: Path, base: Path) -> None:
         if match is None:
             raise ValueError("Malformed SHA256SUMS entry")
         name = match.group(2).strip()
-        if name not in EXPECTED or name in entries:
+        if name not in expected or name in entries:
             raise ValueError(f"Unexpected or duplicate checksum: {name}")
         entries[name] = match.group(1).upper()
-    if set(entries) != EXPECTED:
+    if set(entries) != expected:
         raise ValueError("Missing expected checksums")
     for name, digest in entries.items():
         if sha256(base / name) != digest:
@@ -89,32 +100,34 @@ def verify_msix(msix: Path, receipt_path: Path) -> dict:
     return receipt
 
 
-def stage(installer_dir: Path, msix_dir: Path, output: Path, source_sha: str) -> dict:
+def stage(installer_dir: Path, msix_dir: Path, output: Path, source_sha: str,
+          version: str = RELEASE_VERSION) -> dict:
+    zip_name, exe_name, msix_name = artifact_names(version)
     if not re.fullmatch(r"[a-fA-F0-9]{40}", source_sha):
         raise ValueError("source_sha must be a full 40-character Git commit SHA")
     if output.exists():
         raise FileExistsError(f"Refusing to overwrite output folder: {output}")
-    for name in (ZIP_NAME, EXE_NAME, SUM_NAME):
+    for name in (zip_name, exe_name, SUM_NAME):
         if not (installer_dir / name).is_file():
             raise FileNotFoundError(installer_dir / name)
-    for name in (MSIX_NAME, MSIX_RECEIPT):
+    for name in (msix_name, MSIX_RECEIPT):
         if not (msix_dir / name).is_file():
             raise FileNotFoundError(msix_dir / name)
 
-    check_checksums(installer_dir / SUM_NAME, installer_dir)
-    verify_pe(installer_dir / EXE_NAME)
-    with zipfile.ZipFile(installer_dir / ZIP_NAME) as z:
+    check_checksums(installer_dir / SUM_NAME, installer_dir, {zip_name, exe_name})
+    verify_pe(installer_dir / exe_name)
+    with zipfile.ZipFile(installer_dir / zip_name) as z:
         if z.testzip() is not None:
             raise ValueError("Release ZIP archive CRC mismatch")
         if not REQUIRED_ZIP_FILES.issubset(set(z.namelist())):
             raise ValueError("Release ZIP missing ProjectShell components")
-    verify_msix(msix_dir / MSIX_NAME, msix_dir / MSIX_RECEIPT)
+    verify_msix(msix_dir / msix_name, msix_dir / MSIX_RECEIPT)
 
     output.mkdir(parents=True)
     try:
-        for name in (ZIP_NAME, EXE_NAME, SUM_NAME):
+        for name in (zip_name, exe_name, SUM_NAME):
             shutil.copy2(installer_dir / name, output / name)
-        for name in (MSIX_NAME, MSIX_RECEIPT):
+        for name in (msix_name, MSIX_RECEIPT):
             shutil.copy2(msix_dir / name, output / name)
         metadata = {
             "schema": 1,
@@ -124,14 +137,15 @@ def stage(installer_dir: Path, msix_dir: Path, output: Path, source_sha: str) ->
             "github_packages_kind": "GHCR OCI non-container artifact",
             "not_a_runnable_docker_image": True,
             "test_only": True,
-            "setup_exe_runtime_warning": "v1.2.0 standalone bootstrap has not passed clean-exit retesting",
+            "setup_exe_runtime_warning": ("v1.2.0 standalone bootstrap has not passed clean-exit retesting" if version == "1.2.0"
+                                          else "v1.3.0 standalone Setup EXE requires separate interactive Windows acceptance"),
             "msix_kind": "UNSIGNED_CI_STRUCTURAL_ONLY",
             "msix_signed": False,
             "msix_installed": False,
             "msix_store_ready": False,
             "not_a_public_stable_release": True,
             "files": {name: sha256(output / name) for name in
-                      (ZIP_NAME, EXE_NAME, SUM_NAME, MSIX_NAME, MSIX_RECEIPT)},
+                      (zip_name, exe_name, SUM_NAME, msix_name, MSIX_RECEIPT)},
         }
         (output / METADATA_NAME).write_text(
             json.dumps(metadata, indent=2, sort_keys=True) + "\n",
@@ -149,8 +163,9 @@ def main() -> None:
     parser.add_argument("--msix-dir", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--source-sha", required=True)
+    parser.add_argument("--version", choices=SUPPORTED_VERSIONS, default=RELEASE_VERSION)
     args = parser.parse_args()
-    meta = stage(args.installer_dir, args.msix_dir, args.out, args.source_sha)
+    meta = stage(args.installer_dir, args.msix_dir, args.out, args.source_sha, args.version)
     print("PASS: DBP ProjectShell GHCR pilot payload verified")
     print("Source:", meta["source_commit"])
     print("Files:", len(meta["files"]))
