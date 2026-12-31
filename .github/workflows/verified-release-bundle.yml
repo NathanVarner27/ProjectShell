@@ -106,10 +106,22 @@ jobs:
               echo 'STOP: target tag already exists'
               exit 1
             fi
-            if grep -Eiq 'unauthorized|denied|forbidden|permission|rate.limit' lookup-error.txt || ! grep -Eiq 'manifest unknown|name unknown|MANIFEST_UNKNOWN|NAME_UNKNOWN' lookup-error.txt; then
-              echo 'STOP: registry absence could not be verified'
+            if grep -Eiq 'unauthorized|denied|forbidden|permission|rate.limit' lookup-error.txt; then
+              echo 'STOP: registry authentication or authorization failure'
               exit 1
             fi
+            # ORAS 1.3.6 calls HEAD; oras-go maps HTTP 404 to the exact reference
+            # plus ": not found". The authenticated owner inventory was independently
+            # checked: projectshell-release does not exist (including private packages).
+            if grep -Fxq "Error: failed to resolve digest: $ref: not found" lookup-error.txt ||
+               grep -Eiq 'manifest unknown|name unknown|MANIFEST_UNKNOWN|NAME_UNKNOWN' lookup-error.txt; then
+              echo "PASS: target reference absent: $ref"
+              return 0
+            fi
+            echo 'STOP: registry absence could not be verified'
+            # Hard fail on any other diagnostic; no arbitrary error grants permission.
+            head -c 500 lookup-error.txt
+            exit 1
           }
           absence
           cd payload
