@@ -249,6 +249,16 @@ Developed and maintained by **NathanVarner27** for future integration into the l
 ProjectShell is provided under the [Apache License, Version 2.0](LICENSE). See the repository's license file for the terms.
 
 
+## ProjectShell v1.3.0 — local AI development
+
+This source update adds a guided local coding workflow for Windows. ProjectShell can discover and connect existing OpenCode and Ollama installations, compare models against local hardware, check required dependencies, and ask before starting a stopped local handler. The ordinary project manager does not require AI.
+
+Use Development Workspace Builder to assemble and verify a canonical project source. The session menu includes reviewed coding handoffs, optional linked software, AI proposal staging and test-driven promotion, local memory sharing, and optional NDLog activity tracking.
+
+Local models are not verified for autonomous coding. Review proposals and test a private copy before promoting changes. An independent portable setup is available in the source distribution; see [portable onboarding](https://github.com/NathanVarner27/ProjectShell/tree/main/portable) and [local AI coding](LOCAL-AI-CODING.md).
+
+See [the v1.3.0 acceptance checklist](https://github.com/NathanVarner27/ProjectShell/blob/main/docs/PROJECTSHELL_RELEASE_V1_3_0.md) for release status. Source and CI preview acceptance do not by themselves publish a release, certify an MSIX, or update any package manager.
+
 ## ProjectShell v1.2.0
 
 ProjectShell continues to streamline accessible PowerShell
@@ -271,6 +281,6 @@ Final distribution acceptance remains in progress.
 The unsigned MSIX is a development preview.
 
 
-## Local AI development (review candidate)
+## Local AI development guide
 
 See [Local AI coding and project handoff](LOCAL-AI-CODING.md) for the reviewed workflow, setup requirements and limitations.

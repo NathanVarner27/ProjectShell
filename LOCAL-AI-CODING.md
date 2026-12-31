@@ -1,4 +1,4 @@
-# ProjectShell local AI development (review candidate)
+# ProjectShell local AI development (supervised workflows)
 
 ProjectShell can connect a project to an existing local OpenCode/Ollama setup.
 It checks available RAM, GPU resources, managed storage and exact installed

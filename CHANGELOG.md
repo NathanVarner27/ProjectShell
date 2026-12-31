@@ -1,5 +1,18 @@
 # Changelog
 
+## ProjectShell v1.3.0 — Local AI development and project readiness
+
+- Discover OpenCode, Ollama, installed models, and route-specific dependencies; link existing tools or review additive downloads and explicitly approved startup.
+- Assess hardware and storage, compare local models using bounded benchmarks, and keep resource and model identity checks before inference.
+- Build a canonical development source using collision-aware copy-only assembly, manifest-bound readiness evidence and approved registry promotion.
+- Use isolated OpenCode reviews with direct shortcuts, Working/Ready status, Return, Attach files, Memory and Other projects controls; direct local coding review can run without OpenCode.
+- Resume from reviewed handoffs and linked references, stage exact AI proposals in private copies, run reviewed tests, then explicitly promote one verified file with rollback bytes retained.
+- Share manually saved memory through the default local global pool, scoped apps/groups or private mode; opt out globally or per app. NDLog activity tracking is optional and off in fresh portable instances.
+- Provide independent portable onboarding and support user-approved dependency setup; no cloud provider, automatic project edits, automatic model installs, or autonomous coding guarantee.
+- Preserve Windows PowerShell 5.1/7 support and add local AI acceptance fixtures; verify release ZIP/EXE and structural-only MSIX separately.
+- Traditional ZIP and standalone Setup EXE remain Authenticode unsigned; GitHub build attestations and SHA-256 checksums are separate from Windows trust. Store and package-manager publication require separate acceptance.
+
+
 ## ProjectShell v1.2.0 — Catalogue, migration and session handoff
 
 - Added guided application name transition planning in Manager (16), project sessions (10) and workspace menu (9).

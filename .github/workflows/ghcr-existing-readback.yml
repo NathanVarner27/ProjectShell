@@ -9,6 +9,14 @@ on:
       - 'tests/test_ghcr_readback_workflow.py'
   workflow_dispatch:
     inputs:
+      artifact_version:
+        description: 'Original CI artifact version (not the current release)'
+        required: true
+        type: choice
+        default: '1.2.0'
+        options:
+          - '1.2.0'
+          - '1.3.0'
       source_sha:
         description: 'Exact full SHA of original source-pinned ProjectShell CI builds'
         required: true
@@ -54,6 +62,7 @@ jobs:
       attestations: read
     env:
       GH_TOKEN: ${{ github.token }}
+      ARTIFACT_VERSION: ${{ inputs.artifact_version }}
       SOURCE_SHA: ${{ inputs.source_sha }}
       INSTALL_RUN: ${{ inputs.installer_run_id }}
       MSIX_RUN: ${{ inputs.msix_run_id }}
@@ -69,6 +78,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF" == 'refs/heads/main' ]] || { echo 'STOP: run from main'; exit 1; }
+          [[ "$ARTIFACT_VERSION" == '1.2.0' || "$ARTIFACT_VERSION" == '1.3.0' ]] || exit 1
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid source SHA'; exit 1; }
           [[ "$INSTALL_RUN" =~ ^[0-9]+$ && "$MSIX_RUN" =~ ^[0-9]+$ ]] || exit 1
           [[ "$PILOT_TAG" =~ ^[a-z0-9][a-z0-9._-]{0,80}$ ]] || exit 1
@@ -97,10 +107,10 @@ jobs:
           set -euo pipefail
           mkdir -p dist/installer dist/msix
           gh run download "$INSTALL_RUN" --repo "$GITHUB_REPOSITORY" \
-            --name 'ProjectShell-v1.2.0-release-unsigned' --dir dist/installer
+            --name "ProjectShell-v${ARTIFACT_VERSION}-release-unsigned" --dir dist/installer
           gh run download "$MSIX_RUN" --repo "$GITHUB_REPOSITORY" \
-            --name 'ProjectShell-v1.2.0-CI-MSIX-STRUCTURAL-ONLY' --dir dist/msix
-          for file in ProjectShell-v1.2.0-Windows-x64.zip ProjectShell-v1.2.0-Windows-x64-Setup.exe; do
+            --name "ProjectShell-v${ARTIFACT_VERSION}-CI-MSIX-STRUCTURAL-ONLY" --dir dist/msix
+          for file in "ProjectShell-v${ARTIFACT_VERSION}-Windows-x64.zip" "ProjectShell-v${ARTIFACT_VERSION}-Windows-x64-Setup.exe"; do
             gh attestation verify "dist/installer/$file" \
               --repo "$GITHUB_REPOSITORY" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/installer-build.yml" \
@@ -108,7 +118,7 @@ jobs:
           done
           python3 scripts/prepare-ghcr-pilot.py \
             --installer-dir dist/installer --msix-dir dist/msix \
-            --out dist/pilot --source-sha "$SOURCE_SHA"
+            --out dist/pilot --source-sha "$SOURCE_SHA" --version "$ARTIFACT_VERSION"
       - uses: oras-project/setup-oras@v2
         with:
           version: '1.3.6'
@@ -164,10 +174,10 @@ jobs:
           fi
 
           for file in \
-            ProjectShell-v1.2.0-Windows-x64.zip \
-            ProjectShell-v1.2.0-Windows-x64-Setup.exe \
+            "ProjectShell-v${ARTIFACT_VERSION}-Windows-x64.zip" \
+            "ProjectShell-v${ARTIFACT_VERSION}-Windows-x64-Setup.exe" \
             SHA256SUMS.txt \
-            ProjectShell-v1.2.0-CI-UNSIGNED-STRUCTURAL-ONLY.msix \
+            "ProjectShell-v${ARTIFACT_VERSION}-CI-UNSIGNED-STRUCTURAL-ONLY.msix" \
             ci-msix-acceptance.json \
             distribution-metadata.json; do
             cmp "dist/pilot/$file" "dist/pulled/$file"

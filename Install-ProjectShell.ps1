@@ -667,7 +667,7 @@ Write-Output 'PROJECTSHELL_UNINSTALL_PASSED'
     $registryParent = Split-Path -Path $managedKey -Parent
     if (-not (Test-Path -LiteralPath $registryParent)) { New-Item -Path $registryParent -ErrorAction Stop | Out-Null }
     if (-not (Test-Path -LiteralPath $managedKey)) { New-Item -Path $managedKey -ErrorAction Stop | Out-Null }
-    foreach ($pair in @(@('DisplayName','ProjectShell'),@('DisplayVersion','1.2.0'),@('Publisher','Nathan Varner'),@('InstallLocation',$installRoot),@('UninstallString',$command),@('QuietUninstallString',$command))) {
+    foreach ($pair in @(@('DisplayName','ProjectShell'),@('DisplayVersion','1.3.0'),@('Publisher','Nathan Varner'),@('InstallLocation',$installRoot),@('UninstallString',$command),@('QuietUninstallString',$command))) {
         New-ItemProperty -LiteralPath $managedKey -Name $pair[0] -Value $pair[1] -PropertyType String -Force | Out-Null
     }
     New-ItemProperty -LiteralPath $managedKey -Name NoModify -Value 1 -PropertyType DWord -Force | Out-Null

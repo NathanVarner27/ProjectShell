@@ -101,6 +101,28 @@ class PilotStagingTests(unittest.TestCase):
             self.do_stage()
         self.assertFalse(self.output.exists())
 
+    def test_legacy_readback_names_and_metadata(self):
+        old_zip, old_exe, old_msix = pilot.artifact_names("1.2.0")
+        self.assertNotEqual(old_zip, pilot.ZIP_NAME)
+        (self.installer / pilot.ZIP_NAME).rename(self.installer / old_zip)
+        (self.installer / pilot.EXE_NAME).rename(self.installer / old_exe)
+        (self.msix / pilot.MSIX_NAME).rename(self.msix / old_msix)
+        with (self.installer / pilot.SUM_NAME).open("w") as f:
+            for name in (old_exe, old_zip):
+                f.write(f"{digest(self.installer / name)}  {name}\n")
+        metadata = pilot.stage(self.installer, self.msix, self.output,
+                               self.commit, "1.2.0")
+        self.assertEqual(metadata["setup_exe_runtime_warning"],
+                         "v1.2.0 standalone bootstrap has not passed clean-exit retesting")
+        self.assertIn(old_zip, metadata["files"])
+        self.assertNotIn(pilot.ZIP_NAME, metadata["files"])
+
+    def test_unknown_artifact_version_refused(self):
+        with self.assertRaisesRegex(ValueError, "Unsupported artifact version"):
+            pilot.stage(self.installer, self.msix, self.output,
+                        self.commit, "../unsafe")
+        self.assertFalse(self.output.exists())
+
     def test_refuses_existing_destination(self):
         self.output.mkdir()
         with self.assertRaises(FileExistsError):
