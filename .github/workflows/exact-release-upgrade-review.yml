@@ -1,0 +1,99 @@
+name: Exact release upgrade acceptance
+on:
+  push:
+    branches:
+      - 'review/release-upgrade-*'
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+jobs:
+  upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Verify and upgrade exact release artifacts
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:PROJECTSHELL_DATA_ROOT -or [Environment]::GetEnvironmentVariable('PROJECTSHELL_DATA_ROOT','User')) { throw 'Disposable clean runner required.' }
+          $repo = 'NathanVarner27/ProjectShell'
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ProjectShell'
+          if (Test-Path $key) { throw 'Existing registration.' }
+          $root = Join-Path $env:RUNNER_TEMP ('Upgrade-' + [guid]::NewGuid().ToString('N'))
+          $old = Join-Path $root 'Old'
+          $new = Join-Path $root 'New'
+          $data = Join-Path $root 'PrivateData'
+          $app = Join-Path $data 'Programs\ProjectShell'
+          New-Item -ItemType Directory -Path $old,$new,(Join-Path $data 'ProjectShell') | Out-Null
+          gh release download v1.2.0 --repo $repo --pattern 'ProjectShell-v1.2.0-Windows-x64-Setup.exe' --pattern 'SHA256SUMS.txt' --dir $old
+          if ($LASTEXITCODE -ne 0) { throw 'Old release download failed.' }
+          gh run download 52937457753 --repo $repo --name ProjectShell-v1.3.0-release-unsigned --dir $new
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate download failed.' }
+          $oldExe = Join-Path $old 'ProjectShell-v1.2.0-Windows-x64-Setup.exe'
+          $newExe = Join-Path $new 'ProjectShell-v1.3.0-Windows-x64-Setup.exe'
+          $zip = Join-Path $new 'ProjectShell-v1.3.0-Windows-x64.zip'
+          $line = @(Get-Content (Join-Path $old 'SHA256SUMS.txt') | Where-Object { $_ -match '^[a-fA-F0-9]{64}\s+\*?ProjectShell-v1\.2\.0-Windows-x64-Setup\.exe$' })
+          if ($line.Count -ne 1 -or (Get-FileHash $oldExe).Hash -ine ($line[0] -split '\s+')[0]) { throw 'Old checksum failed.' }
+          gh attestation verify $oldExe --repo $repo --source-digest 6e3e296153019a5a1e55231275259e00451b68d4 --signer-workflow "$repo/.github/workflows/installer-build.yml"
+          if ($LASTEXITCODE -ne 0) { throw 'Old provenance failed.' }
+          if ((Get-FileHash $newExe).Hash -ine '85dcc1da74eee5e52db4c0bb244442841478d6ddca7928753f06340bc5cdff84' -or (Get-FileHash $zip).Hash -ine 'c673879675784d0b8080fce537fc2c051d74ba43ae817f4f00e6e43812cb8214') { throw 'Exact candidate hash failed.' }
+          $env:LOCALAPPDATA = $data
+          $profile = Join-Path $data 'ProjectShell\profiles.json'
+          '{"Version":1,"Profiles":[{"Id":"synthetic-upgrade","Terminal":"Console"}]}' | Set-Content $profile -Encoding UTF8
+          $hash = (Get-FileHash $profile).Hash
+          function Run-Native($file,$argsLine) {
+            $si = [Diagnostics.ProcessStartInfo]::new()
+            $si.FileName = $file
+            $si.Arguments = $argsLine
+            $si.UseShellExecute = $false
+            $si.CreateNoWindow = $true
+            $p = [Diagnostics.Process]::Start($si)
+            try {
+              if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'Timeout.' }
+              if ($p.ExitCode -ne 0) { throw "Exit $($p.ExitCode): $file" }
+            } finally { $p.Dispose() }
+          }
+          Run-Native $oldExe '--silent'
+          $reg = Get-ItemProperty $key
+          if ($reg.DisplayVersion -ne '1.2.0' -or $reg.InstallLocation -ne $app) { throw 'Old registration mismatch.' }
+          $sentinel = Join-Path $app 'unrelated-user-file.txt'
+          'preserve' | Set-Content $sentinel
+          Run-Native $newExe '--silent-with-progress'
+          $reg = Get-ItemProperty $key
+          if ($reg.DisplayVersion -ne '1.3.0' -or $reg.InstallLocation -ne $app -or (Get-FileHash $profile).Hash -ne $hash -or !(Test-Path $sentinel)) { throw 'Upgrade preservation failed.' }
+          Expand-Archive $zip (Join-Path $root 'Extracted')
+          foreach ($name in @('ProjectShell.ps1','ProjectShell.Workspaces.ps1','ProjectShell.Catalogue.ps1','ProjectShell.Migration.ps1','ProjectShell.AI.ps1','ProjectShell.OpenCode.ps1','ProjectShell.Projects.ps1','ProjectShell.Development.ps1','Install-ProjectShell.ps1','Install-ProjectShell.exe','Diagnose-Launch.ps1','LOCAL-AI-CODING.md')) {
+            if ((Get-FileHash (Join-Path $app $name)).Hash -ne (Get-FileHash (Join-Path (Join-Path $root 'Extracted') $name)).Hash) { throw "Installed hash mismatch: $name" }
+          }
+          foreach ($name in @('Project Shell Manager.lnk','Project Shell Manager (Administrator).lnk')) {
+            if (!(Test-Path (Join-Path $app $name))) { throw 'Shortcut missing.' }
+          }
+          $shell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          $si = [Diagnostics.ProcessStartInfo]::new()
+          $si.FileName = $shell
+          $si.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $app 'ProjectShell.ps1') + '"'
+          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+          $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+          if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { $si.Arguments += ' -ElevateManager' }
+          $si.UseShellExecute = $false
+          $si.RedirectStandardInput = $true
+          $si.RedirectStandardOutput = $true
+          $si.RedirectStandardError = $true
+          $p = [Diagnostics.Process]::Start($si)
+          try {
+            $stdout = $p.StandardOutput.ReadToEndAsync()
+            $stderr = $p.StandardError.ReadToEndAsync()
+            $p.StandardInput.WriteLine('0')
+            $p.StandardInput.Close()
+            if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'Manager timeout.' }
+            $output = $stdout.Result
+            if ($p.ExitCode -ne 0 -or $output -notmatch 'Shortcut Manager' -or $output -notmatch 'AI Development Engines' -or $output -match 'PROJECT SHELL ERROR') { throw ($output + $stderr.Result) }
+          } finally { $p.Dispose() }
+          $uninstall = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + (Join-Path $app 'Uninstall-ProjectShell.ps1') + '"'
+          if ($reg.QuietUninstallString -ne ('"' + $shell + '" ' + $uninstall)) { throw 'Unexpected uninstall command.' }
+          Run-Native $shell $uninstall
+          if ((Test-Path $key) -or !(Test-Path $sentinel) -or (Get-FileHash $profile).Hash -ne $hash) { throw 'Uninstall preservation failed.' }
+          Write-Host 'PASS: exact v1.2.0 to v1.3.0 upgrade, installed hashes, manager launch, uninstall, and preserved data.'
